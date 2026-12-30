@@ -1,0 +1,94 @@
+[project]
+name = "mplchartkit"
+dynamic = ["version"]
+description = "Charts for comparing with matplotlib: in rows, over time, by parts or at places"
+keywords = ["matplotlib", "distribution", "fan chart", "ridgeline", "raincloud", "waterfall"]
+classifiers = [
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Framework :: Matplotlib",
+    "Operating System :: OS Independent",
+]
+readme = "README.md"
+license = "MIT"
+authors = [
+    { name = "Simon Niederberger", email = "s.niederberger@hotmail.com" },
+]
+requires-python = ">=3.11"
+dependencies = ["matplotlib>=3.10", "numpy>=2.1"]
+
+[project.optional-dependencies]
+# below the next minor version, since `_edge_labels.py` imports a private module
+labels = ["mplfigurekit>=0.2,<0.3"]
+# below the next minor version, since `_bridge.py` builds on its classes
+plotly = ["matplotlylib>=0.2,<0.3"]
+
+[project.urls]
+Homepage = "https://saemeon.github.io/mplchartkit/"
+Repository = "https://github.com/saemeon/mplchartkit"
+
+[dependency-groups]
+test = ["pytest", "pytest-cov", "mplchartkit[labels,plotly]"]
+doc = [
+    "mplchartkit[labels,plotly]",
+    "mpltablekit>=0.6",
+    "myst-parser>=4.0.1",
+    "numpydoc>=1.11.0",
+    "pydata-sphinx-theme>=0.19.0",
+    "sphinx>=8.1.3",
+    "sphinx-gallery>=0.22.1",
+    "sphinx-llm>=1.2.0",
+]
+dev = [
+    "ruff",
+    "ty",
+    "prek",
+    { include-group = "test" },
+    { include-group = "doc" },
+]
+
+[build-system]
+requires = ["setuptools>=61.0", "wheel", "setuptools-scm>=8.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools_scm]
+write_to = "src/mplchartkit/_version.py"
+version_scheme = "post-release"
+local_scheme = "no-local-version"
+
+[tool.setuptools.dynamic]
+version = { attr = "mplchartkit._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mplchartkit = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=src/mplchartkit --cov-report=term-missing"
+
+[tool.ty.src]
+include = ["src"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+extend-exclude = ["src/mplchartkit/_version.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "C4", "SIM", "RUF", "PERF", "ANN", "D", "D417"]
+ignore = ["E203", "E501", "ANN401", "D100", "D104", "D107"]
+
+[tool.ruff.lint.per-file-ignores]
+# Annotations and docstrings are for what others import.
+"tests/**" = ["ANN", "D"]
+"docs/**" = ["ANN", "D"]
+# The text of an example is its docstring, in the form of sphinx-gallery.
+"examples/**" = ["ANN", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"

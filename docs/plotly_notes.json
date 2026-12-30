@@ -1,0 +1,12 @@
+{
+  "1_today/plot_1_rows_with_markers": "The diamonds are squares.",
+  "1_today/plot_2_rows_with_a_center": "The diamonds are squares.",
+  "1_today/plot_3_line_over_its_past": "The title of the legend is missing.",
+  "2_time/plot_3_heatmap": "The colorbar has no number at its upper end.",
+  "3_parts/plot_0_shares_over_time": "The legend has the names of the areas, not the ones written for the legend.",
+  "5_places/plot_2_wind_roses": "The roses are missing, since polar axes are left out.",
+  "5_places/plot_6c_classes_on_a_map": "The title of the legend is missing.",
+  "5_places/plot_7_circles_on_a_map": "The legend of the sizes is missing.",
+  "6_together/plot_0_beside_a_table": "The table is missing.",
+  "6_together/plot_1_inside_a_table": "The table around the charts is missing."
+}
