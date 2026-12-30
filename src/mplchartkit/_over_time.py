@@ -23,8 +23,9 @@ from matplotlib.colors import (
 from matplotlib.container import BarContainer
 from matplotlib.patches import Patch
 
+from mplchartkit import _calc
 from mplchartkit._edge_labels import label_edges
-from mplchartkit._marks import as_floats, as_numbers, color_of, violin, without_edge
+from mplchartkit._marks import as_numbers, color_of, violin, without_edge
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -102,7 +103,8 @@ def boxes(
         Middle of each box: times, or numbers or names.
     numbers : array-like
         One row per *x* with the lower quartile, the median and the upper quartile; or
-        five numbers, with the ends of the whiskers around them.
+        five numbers, with the ends of the whiskers around them. Where one is missing,
+        there is no box.
     width : float or array-like, optional
         Width of the boxes in units of the x axis, i.e. days for dates. If None, 0.6 of
         the smallest distance between two *x*.
@@ -112,12 +114,17 @@ def boxes(
         Colour of the lines at the medians.
     **kwargs
         `~matplotlib.collections.PolyCollection` properties of the boxes, e.g. *label*.
+
+    Returns
+    -------
+    BoxesParts
+        The boxes, the lines at the medians and the whiskers.
     """
     at = as_numbers(ax, x)
-    ends = _get_ends(numbers, len(at))
+    ends = _calc.get_ends(numbers, len(at))
     columns = ends.shape[1]
     lower, median, upper = ends.T if columns == 3 else ends.T[1:4]
-    wide: Any = 0.6 * np.min(_gaps(at)) if width is None else np.asarray(width)
+    wide: Any = 0.6 * np.min(_calc.get_gaps(at)) if width is None else np.asarray(width)
     low, high = at - wide / 2, at + wide / 2
     drawn = []
     for i in range(len(at)):
@@ -170,22 +177,24 @@ def fan(
         any number of bands.
     edge_labels : bool or sequence of str
         If True, the levels at the right end of the bands, instead of a legend or a
-        colorbar; a sequence gives other texts, from the lowest level. Labels that would overlap move
-        apart. Needs mplfigurekit.
+        colorbar; a sequence gives other texts, from the lowest level. Labels that would
+        overlap move apart. Needs mplfigurekit.
     **kwargs
         `~matplotlib.collections.PolyCollection` properties of the bands.
+
+    Returns
+    -------
+    FanParts
+        The bands and the median, a scale for ``fig.colorbar``, and *handles* for a legend.
     """
     at = as_numbers(ax, x)
-    levels, values = _get_quantiles(levels, values, len(at))
+    levels, values = _calc.get_quantiles(levels, values, len(at))
     pairs = len(levels) // 2
-    alpha = _get_opacity(pairs) if alpha is None else alpha
+    alpha = _calc.get_opacity(pairs, _calc.DARKEST) if alpha is None else alpha
     bands = []
     for i in range(pairs):
-        look: dict[str, Any] = {
-            "linewidth": 0,
-            "label": f"Middle {100 * (levels[-1 - i] - levels[i]):.4g}%",
-        }
-        look = {**look, "alpha": alpha, **kwargs}
+        name = f"Middle {100 * (levels[-1 - i] - levels[i]):.4g}%"
+        look: dict[str, Any] = {"label": name, "alpha": alpha, **without_edge(kwargs)}
         if color is not None:
             look["color"] = color
         bands.append(ax.fill_between(at, values[:, i], values[:, -1 - i], **look))
@@ -204,9 +213,9 @@ def fan(
         blocks.append(to_rgba(color, 1 - (1 - alpha) ** depth))
     scale = ScalarMappable(BoundaryNorm(levels, len(blocks)), ListedColormap(blocks))
     texts = None
-    if edge_labels is not False:
+    if not isinstance(edge_labels, np.bool_ | bool) or edge_labels:
         names = [f"{100 * level:.4g}%" for level in levels]
-        names = names if edge_labels is True else list(edge_labels)
+        names = names if isinstance(edge_labels, np.bool_ | bool) else list(edge_labels)
         texts = label_edges(ax, at, values, names)
     handles: list[Artist] = [
         Patch(color=to_rgba(color, 1 - (1 - alpha) ** (i + 1)), label=band.get_label())
@@ -215,10 +224,6 @@ def fan(
     if median is not None:
         handles.append(median)
     return FanParts(bands, median, scale, texts, handles)
-
-
-#: Opacity in the middle of a fan, where all of its bands overlap.
-_DARKEST = 0.77
 
 
 def shares(
@@ -251,13 +256,14 @@ def shares(
         Edges of the bins, one more than there are bins, or a pair for each bin. The
         outer ones may be infinite.
     values : array-like
-        Shares, with one row per *x* and one column per bin.
+        Shares, with one row per *x* and one column per bin. Where one is missing, the
+        whole *x* stays empty; an empty bin has the share 0.
     pivot : float, optional
         Value at which the stack splits: the bins below it go down from zero, the
         others up. If None, all go up.
     pivot_side : {"high", "low", "both"}
         Where the bin with the *pivot* inside goes: above zero, below, or half and half.
-        None of them is neutral: the first two count the bin to one side.
+        Say it in the chart, since each choice moves the zero line.
     kind : {"area", "step", "bar"}
         Whether the values are joined by lines, held up to the next *x*, or drawn as
         bars.
@@ -275,22 +281,25 @@ def shares(
     height : float
         Height of a share of 1 in a row, in units of the y axis.
     edge_labels : bool or sequence of str
-        If True, the edges at the right end of the areas or bars, instead of a legend or a
-        colorbar; a sequence gives other texts, one for each finite edge. Labels that would overlap move
-        apart. Needs mplfigurekit.
+        If True, the edges at the right end of the areas or bars, instead of a legend or
+        a colorbar; a sequence gives other texts, one for each finite edge. Labels that
+        would overlap move apart. Needs mplfigurekit.
     **kwargs
         Properties of the areas or bars, e.g. *alpha*.
+
+    Returns
+    -------
+    SharesParts
+        The areas or bars of each bin, and a scale for ``fig.colorbar``.
     """
     at = as_numbers(ax, x)
-    low, high = _bins(edges)
-    values = _table(values, len(at), len(low), "bins")
-    if not len(at):
-        raise ValueError("there are no shares to draw")
+    low, high = _calc.get_bins(edges)
+    values = _calc.get_shares(values, len(at), len(low))
     if kind not in ("area", "step", "bar"):
         raise ValueError(f"kind must be 'area', 'step' or 'bar', not {kind!r}")
-    down = _get_part_below(low, high, pivot, pivot_side)
-    palette = _bin_colors(low, high, colors, 0 if pivot is None else pivot)
-    names = _bin_names(low, high, labels)
+    down = _calc.get_part_below(low, high, pivot, pivot_side)
+    palette = _calc.get_bin_colors(low, high, colors, 0 if pivot is None else pivot)
+    names = _calc.get_bin_names(low, high, labels)
     top = np.cumsum(values, axis=1) - (values * down).sum(axis=1)[:, np.newaxis]
     floor = top - values
     foot = 0.0
@@ -299,26 +308,25 @@ def shares(
         floor, top = foot + floor * height, foot + top * height
 
     kwargs = without_edge(kwargs)
-    gaps = _gaps(at)
+    gaps = _calc.get_gaps(at)
     wide: Any = 0.8 * gaps if width is None else np.asarray(width, dtype=float)
-    if kind == "bar" and _are_names(x):
+    if kind == "bar" and _calc.are_names(x):
         at = at - wide / 2
     drawn: list[Any] = []
     for i, (color, name) in enumerate(zip(palette, names, strict=True)):
         look: dict[str, Any] = {"color": color, "label": name, **kwargs}
         if kind == "bar":
-            # a bar points away from zero, as one that is stacked by hand does
-            down = np.all(top[:, i] <= foot + 1e-12) and np.any(floor[:, i] < foot)
-            start, end = (top, floor) if down else (floor, top)
-            tall = end[:, i] - start[:, i]
             look["align"] = "edge"
-            if down or np.all(start[:, i] >= foot - 1e-12):
+            if down[i] in (0, 1):
+                # a bar points away from zero, as one that is stacked by hand does
+                start, end = (top, floor) if down[i] else (floor, top)
+                tall = end[:, i] - start[:, i]
                 drawn.append(ax.bar(at, tall, wide, start[:, i], **look))
                 continue
             # one bar on each side of zero
-            above = ax.bar(at, np.maximum(end[:, i] - foot, 0), wide, foot, **look)
+            above = ax.bar(at, top[:, i] - foot, wide, foot, **look)
             look["label"] = "_nolegend_"
-            below = ax.bar(at, np.minimum(start[:, i] - foot, 0), wide, foot, **look)
+            below = ax.bar(at, floor[:, i] - foot, wide, foot, **look)
             drawn.append(BarContainer([*above, *below], label=name))
         elif kind == "area":
             drawn.append(ax.fill_between(at, floor[:, i], top[:, i], **look))
@@ -327,14 +335,14 @@ def shares(
             below, above = (np.append(s[:, i], s[-1, i]) for s in (floor, top))
             drawn.append(ax.fill_between(ends, below, above, step="post", **look))
     texts = None
-    if edge_labels is not False:
+    if not isinstance(edge_labels, np.bool_ | bool) or edge_labels:
         # below the first bin, and above each one
         heights = np.column_stack([floor[:, 0], top])
         bounds = np.append(low[0], high)
         seen = np.isfinite(bounds)
         end = at if kind == "area" else at + (gaps if kind == "step" else wide)
         names = [f"{edge:g}" for edge in bounds[seen]]
-        names = names if edge_labels is True else list(edge_labels)
+        names = names if isinstance(edge_labels, np.bool_ | bool) else list(edge_labels)
         texts = label_edges(ax, end, heights[:, seen], names)
     scale = _bin_scale(low, high, palette, kwargs.get("alpha"))
     return SharesParts(drawn, scale, texts)
@@ -387,6 +395,11 @@ def heatmap(
         Height of the heatmap in a row, from the first to the last of its *edges*.
     **kwargs
         `~matplotlib.collections.QuadMesh` properties, e.g. *cmap* instead of a *color*.
+
+    Returns
+    -------
+    matplotlib.collections.QuadMesh
+        The cells, also of several rows.
     """
     at, bounds = as_numbers(ax, x), np.asarray(edges, dtype=float)
     if (bounds.ndim != 1 and y is None) or not np.all(np.isfinite(bounds)):
@@ -397,13 +410,15 @@ def heatmap(
     if np.any(np.diff(at) <= 0) or np.any(np.diff(bounds) <= 0):
         raise ValueError("the x and the edges of a heatmap must ascend")
     if y is None:
-        values = _table(values, len(at), len(bounds) - 1, "bins")
+        values = _calc.as_table(values, len(at), len(bounds) - 1, "bins")
         densities = values / np.diff(bounds)
     else:
-        bounds, densities = _put_in_rows(len(at), bounds, values, y, height)
+        bounds, densities = _calc.put_in_rows(len(at), bounds, values, y, height)
     density = np.ma.masked_less_equal(np.ma.masked_invalid(densities), 0)
-    top = _get_highest(density, vmax)
+    top = _calc.get_highest(density, vmax)
 
+    if "norm" in kwargs:
+        raise TypeError("a heatmap makes its own norm, from vmax and levels")
     cmap = kwargs.pop("cmap", None)
     if cmap is None:
         if color is None:
@@ -416,7 +431,7 @@ def heatmap(
         cmap = mpl.colormaps.get_cmap(cmap)
     norm: Normalize = Normalize(0, top)
     if levels is not None:
-        steps = _get_classes(levels, top)
+        steps = _calc.get_classes(levels, top)
         top = steps[-1]
         count = len(steps) - 1
         cmap = ListedColormap(cmap(np.arange(1, count + 1) / count))
@@ -425,38 +440,10 @@ def heatmap(
     if density.max() > top:  # the colorbar shows that the colour stands for more, too
         cmap = cmap.copy()
         cmap.colorbar_extend = "max"  # ty: ignore[invalid-assignment]
-    sides = np.append(at, at[-1] + _gaps(at)[-1]) - (0.5 if _are_names(x) else 0)
+    sides = np.append(at, at[-1] + _calc.get_gaps(at)[-1]) - (
+        0.5 if _calc.are_names(x) else 0
+    )
     return ax.pcolormesh(sides, bounds, density.T, cmap=cmap, norm=norm, **kwargs)
-
-
-def _put_in_rows(
-    count: int, edges: NDArray[np.float64], values: Any, y: Any, height: float
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the edges and densities of one mesh with a heatmap in each row.
-
-    One mesh for all rows gives them one scale, and programs that read a figure can
-    often take only one.
-    """
-    feet = np.atleast_1d(np.asarray(y, dtype=float))
-    values = as_floats(values)
-    values = values[np.newaxis] if values.ndim == 2 else values
-    wanted = (len(feet), count, edges.shape[-1] - 1)
-    if values.shape != wanted or edges.shape[:-1] not in ((), (len(feet),)):
-        raise ValueError(
-            f"values must have the shape {wanted}, for rows, x and bins, "
-            f"not {np.shape(values)}"
-        )
-    if len(feet) > 1 and height > np.min(np.diff(np.sort(feet))) * (1 + 1e-9):
-        raise ValueError(f"heatmaps of the height {height} overlap in these rows")
-    own = np.broadcast_to(edges, (len(feet), edges.shape[-1]))
-    whole = own[:, -1:] - own[:, :1]
-    unit = whole if edges.ndim == 2 else np.ones_like(whole)
-    sides, parts = [], []
-    for i in np.argsort(feet):
-        sides.append(feet[i] + ((own[i] - own[i, 0]) / whole[i] - 0.5) * height)
-        parts.append(values[i] / np.diff(own[i]) * unit[i])
-        parts.append(np.full((count, 1), np.nan))  # the gap to the next row
-    return np.concatenate(sides), np.concatenate(parts[:-1], axis=1)
 
 
 def ridge(
@@ -511,20 +498,25 @@ def ridge(
         median, in the colour of the line along it.
     **kwargs
         `~matplotlib.collections.PolyCollection` properties of the hills, e.g. *alpha*.
+
+    Returns
+    -------
+    RidgeParts
+        The hills, the lines along them, the feet of the rows and the marks.
     """
     along = as_numbers(ax, x)
-    given, feet = _get_hills(densities, len(along), labels, groups, y)
+    given, feet = _calc.get_hills(densities, len(along), labels, groups, y)
     grouped = np.ndim(densities) == 3
     rows, count = given.shape[:2]
-    top = _get_peak(given, peak)
+    top = _calc.get_peak(given, peak)
 
     cycle = [f"C{i}" for i in range(count)]
     if grouped:
-        palette = _row_colors(cycle if colors is None else colors, count)
+        palette = _calc.get_row_colors(cycle if colors is None else colors, count)
         # where all groups overlap, they are as dark for any number of them
-        kwargs = {"alpha": 1 - (1 - _DARKEST_GROUPS) ** (1 / count), **kwargs}
+        kwargs = {"alpha": _calc.get_opacity(count, _calc.DARKEST_GROUPS), **kwargs}
     else:
-        palette = _row_colors(colors, rows)
+        palette = _calc.get_row_colors(colors, rows)
     side = "high" if height > 0 else "low"
     areas, lines, marks = [], [], []
     # the row that the hills reach into lies behind
@@ -538,12 +530,15 @@ def ridge(
         look |= kwargs
         edge = ("face" if grouped else "white") if line_color is None else line_color
         edge = color if edge == "face" else edge
-        hill: dict[str, Any] = {"side": side, "height": abs(height), "peak": top}
+        hill: dict[str, Any] = {
+            "side": side,
+            "height": abs(height),
+            "peak": top or None,
+        }
         hill |= {"quantiles": quantiles, "line_color": edge}
         parts = violin(ax, feet[i], curve=(along, given[i, j]), **hill, **look)
         known = np.isfinite(given[i, j])
-        full = np.max(given[i, j][known], initial=0) if top is None else top
-        ridge = feet[i] + given[i, j] * (height / full if full > 0 else 0)
+        ridge = _calc.get_ridge(given[i, j], feet[i], height, top)
         look = {"color": edge, "linewidth": 1}
         (line,) = ax.plot(
             along[known], ridge[known], zorder=order + 0.1 / rows / count, **look
@@ -555,197 +550,6 @@ def ridge(
     if labels is not None:
         ax.set_yticks(feet, labels)
     return RidgeParts(areas, lines, feet, marks)
-
-
-#: Opacity in a row of a ridgeline where the hills of all groups overlap.
-_DARKEST_GROUPS = 0.6
-
-
-def _get_ends(numbers: Any, count: int) -> NDArray[np.float64]:
-    """Return the numbers of boxes: the quartiles, perhaps with whiskers around them."""
-    columns = np.shape(numbers)[-1]
-    if columns not in (3, 5):
-        raise ValueError(f"a box takes 3 or 5 numbers, not {columns}")
-    ends = _table(numbers, count, columns, "numbers")
-    if not count:
-        raise ValueError("there are no boxes to draw")
-    if np.any(np.diff(ends, axis=1) < 0):
-        raise ValueError("the numbers of a box must ascend")
-    return ends
-
-
-def _get_quantiles(
-    levels: Any, values: Any, count: int
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the levels in ascending order and their values."""
-    levels = np.asarray(levels, dtype=float).ravel()
-    values = _table(values, count, len(levels), "levels")
-    order = np.argsort(levels)
-    levels, values = levels[order], values[:, order]
-    if len(levels) < 2 or not np.allclose(levels + levels[::-1], 1):
-        raise ValueError(f"the levels must pair up around 0.5, not {levels.tolist()}")
-    if levels[0] < 0:
-        raise ValueError(f"the levels must lie from 0 to 1, not {levels.tolist()}")
-    if np.any(np.diff(levels) <= 0):
-        raise ValueError(f"the levels must differ, not {levels.tolist()}")
-    return levels, values
-
-
-def _get_opacity(bands: int) -> float:
-    """Return the opacity of each band with which the middle is equally dark."""
-    return 1 - (1 - _DARKEST) ** (1 / bands)
-
-
-def _get_part_below(
-    low: NDArray[np.float64],
-    high: NDArray[np.float64],
-    pivot: float | None,
-    pivot_side: str,
-) -> NDArray[np.float64]:
-    """Return which part of each bin goes down from zero."""
-    if pivot_side not in ("high", "low", "both"):
-        raise ValueError(
-            f"pivot_side must be 'high', 'low' or 'both', not {pivot_side!r}"
-        )
-    if pivot is None:
-        return np.zeros(len(low))
-    if not low[0] <= pivot <= high[-1]:
-        raise ValueError(f"the pivot {pivot} must lie within the edges")
-    inside = (low < pivot) & (high > pivot)
-    part = {"high": 0.0, "low": 1.0, "both": 0.5}[pivot_side]
-    return np.where(inside, part, (low < pivot).astype(float))
-
-
-def _get_highest(density: np.ma.MaskedArray, vmax: float | None) -> float:
-    """Return the density with the full colour."""
-    if density.count() == 0:
-        raise ValueError("a heatmap needs at least one share above zero")
-    return float(density.max()) if vmax is None else vmax
-
-
-def _get_classes(levels: Any, top: float) -> NDArray[np.float64]:
-    """Return the edges of the classes of density."""
-    steps = np.linspace(0, top, int(levels) + 1) if np.ndim(levels) == 0 else levels
-    return np.asarray(steps, dtype=float)
-
-
-def _get_hills(
-    densities: Any,
-    along: int,
-    labels: Sequence[str] | None,
-    groups: Sequence[str] | None,
-    y: Any,
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the densities by row, group and x, and the foot of each row."""
-    given = as_floats(densities)
-    grouped = given.ndim == 3
-    given = given if grouped else np.atleast_2d(given)[:, np.newaxis]
-    if given.ndim != 3 or given.shape[2] != along:
-        raise ValueError(
-            f"densities must have a row per hill and {along} columns, one per x, "
-            f"not the shape {np.shape(densities)}"
-        )
-    rows, count = given.shape[:2]
-    feet = (np.arange(rows)[::-1] if y is None else np.asarray(y)).astype(float)
-    if len(feet) != rows:
-        raise ValueError(f"{rows} rows need as many places, not {len(feet)}")
-    if groups is not None and (not grouped or len(groups) != count):
-        raise ValueError(
-            f"{len(groups)} groups need densities of the shape (rows, {len(groups)}, x), "
-            f"not {np.shape(densities)}"
-        )
-    if labels is not None and len(labels) != rows:
-        raise ValueError(f"{rows} rows need as many labels, not {len(labels)}")
-    return given, feet
-
-
-def _get_peak(
-    given: NDArray[np.float64], peak: float | Literal["each"] | None
-) -> float | None:
-    """Return the density with the full height; None if each hill has its own."""
-    if peak == "each":
-        return None
-    if peak is not None:
-        return peak
-    tops = np.nan_to_num(given).max(axis=2)
-    if not np.any(tops > 0):
-        return 0.0
-    return max(float(np.nanquantile(given, 0.995)), float(np.min(tops[tops > 0])))
-
-
-def _table(values: Any, rows: int, columns: int, of: str) -> NDArray[np.float64]:
-    table = as_floats(values)
-    if table.shape != (rows, columns):
-        raise ValueError(
-            f"values must have the shape ({rows}, {columns}), one row per x and one "
-            f"column per entry of {of}, not {table.shape}"
-        )
-    return table
-
-
-def _are_names(x: Any) -> bool:
-    """Return whether an x axis has names, which stand in the middle of a cell."""
-    return all(isinstance(value, str) for value in np.asarray(x).ravel()[:1])
-
-
-def _gaps(at: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Return the distance of each x to the next; the last one gets the median."""
-    if len(at) < 2:
-        return np.ones(len(at))
-    places = np.unique(at)
-    gaps = np.append(np.diff(places), np.median(np.diff(places)))
-    return gaps[np.searchsorted(places, at)]
-
-
-def _bins(edges: Any) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the lower and the upper edge of each bin."""
-    edges = np.asarray(edges, dtype=float)
-    low, high = edges.T if edges.ndim == 2 else (edges[:-1], edges[1:])
-    if not len(low) or np.any(low > high) or np.any(high[:-1] > low[1:]):
-        raise ValueError(f"the edges of the bins must ascend, not {edges.tolist()}")
-    return low, high
-
-
-def _bin_names(
-    low: NDArray[np.float64],
-    high: NDArray[np.float64],
-    labels: Sequence[str] | None = None,
-) -> list[str]:
-    if labels is not None:
-        if len(labels) != len(low):
-            raise ValueError(f"{len(low)} bins need as many labels, not {len(labels)}")
-        return list(labels)
-    names = []
-    for a, b in zip(low, high, strict=True):
-        if a == b:
-            names.append(f"{a:g}")
-        elif np.isinf(a):
-            names.append(f"< {b:g}")
-        else:
-            names.append(f"≥ {a:g}" if np.isinf(b) else f"{a:g} to {b:g}")
-    return names
-
-
-def _bin_colors(
-    low: NDArray[np.float64], high: NDArray[np.float64], colors: Any, middle: float
-) -> list[Any]:
-    count = len(low)
-    if isinstance(colors, str):
-        # the palest end of a colormap barely shows
-        return list(mpl.colormaps[colors](np.linspace(0.15, 1, count)))
-    if colors is not None:
-        if len(colors) != count:
-            raise ValueError(f"{count} bins need as many colors, not {len(colors)}")
-        return list(colors)
-    under = int(np.sum((high <= middle) & (low < middle)))
-    over = int(np.sum(low >= middle))
-    # half of the colormap for each side: both start equally pale at the middle
-    places = [
-        *(0.5 - 0.5 * np.linspace(0.3, 0.9, under)[::-1]),
-        *[0.5] * (count - under - over),
-        *(0.5 + 0.5 * np.linspace(0.3, 0.9, over)),
-    ]
-    return list(mpl.colormaps["RdBu"](places))
 
 
 def _bin_scale(
@@ -762,17 +566,3 @@ def _bin_scale(
     extend = {(0, 0): "neither", (1, 0): "min", (0, 1): "max", (1, 1): "both"}[ends]
     cmap = ListedColormap([to_rgba(color, alpha) for color in colors])
     return ScalarMappable(BoundaryNorm(finite, len(colors), extend=extend), cmap)
-
-
-def _row_colors(colors: Any, rows: int) -> list[Any]:
-    if colors is None:
-        return [str(grey) for grey in np.linspace(0.75, 0.25, rows)]
-    if isinstance(colors, str) and colors in mpl.colormaps:
-        return list(mpl.colormaps[colors](np.linspace(0.15, 1, rows)))
-    if isinstance(colors, str) or (
-        np.ndim(colors[0]) == 0 and not isinstance(colors[0], str)
-    ):
-        return [colors] * rows
-    if len(colors) != rows:
-        raise ValueError(f"{rows} rows need as many colors, not {len(colors)}")
-    return list(colors)

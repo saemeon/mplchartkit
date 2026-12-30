@@ -73,6 +73,8 @@ class _Exporter(Exporter):
                         self.renderer.add_colorbar(ax._colorbar)
                 elif ax.name == "rectilinear":
                     self.crawl_ax(ax)
+                else:
+                    warnings.warn(f"to_plotly leaves out {ax.name} axes", stacklevel=2)
             # matplotlylib #17
             for text in fig.texts:
                 self.renderer.add_text(text)
@@ -114,6 +116,8 @@ class _Exporter(Exporter):
                         trace.marker.opacity = trace.marker.opacity or 1
                         trace.marker.color = trace.marker.color or "rgba(0,0,0,0)"
                 self.renderer.add_answers(artist, exported.data[before:])
+            if ax.tables:
+                warnings.warn("to_plotly leaves out tables", stacklevel=2)
             texts = [ax.title, ax._left_title, ax._right_title, *ax.texts]  # ty: ignore
             for artist in ax.artists:
                 texts += artist.findobj(Text)
@@ -321,7 +325,9 @@ class _Renderer(PlotlyRenderer):
                 if traces[0].type == "heatmap":
                     values = np.reshape(values, np.shape(traces[0].z))
                 traces[0][name] = values
-            elif len(traces) == len(values):
+            elif len(traces) == len(values) and all(
+                trace.type == "scatter" and trace.fill for trace in traces
+            ):
                 for trace, value in zip(traces, values, strict=True):
                     trace.hoveron = "fills"
                     trace["text" if name == "hovertext" else name] = (

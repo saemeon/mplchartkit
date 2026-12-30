@@ -2,12 +2,30 @@
 
 The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.0.2] - 2026-12-30
+
+The main charts also with plotly, and many repairs after a review.
 
 ### Added
 - `mplchartkit.plotly` draws `fan`, `shares`, `heatmap`, `ridge`, `boxes`, `contributions` and `waterfall` with plotly, for web pages and dashboards. The names and main arguments are those of the matplotlib functions. Texts under the mouse, what a click gives back (*keys*) and one legend for several panels are built in.
 
+- *number_format* takes a bare format such as `"+.1f"` as well as `"{:+.1f} km"`.
+
+### Changed
+- `shares`: where one share is missing, the whole time stays empty. Give 0 for an empty bin.
+- `boxes`: where a number is missing, there is no box.
+- `Rows` writes the day of a date, and the time if there is one. A format that you gave to the x axis still counts.
+- The total of `contributions` has the colour of texts in the style, so it is seen on a dark ground.
+- `ridge` takes a word that is a colour and a colormap, such as "pink", as the colour.
+- Options that make no sense, such as `peak=0`, `levels=0` or `total=5`, raise an error that names them.
+
 ### Fixed
+- `shares` as bars: one missing share made the bars of all times start at zero.
+- `waterfall`: beside very large amounts, small changes became zero and wrong totals were accepted.
+- `heat_strip`: a wide bin of a sample was darker for its width.
+- `Rows`: an end lost its number when a marker elsewhere had the same text. A layer and a marker of the same name are both in the legend. A band or box with a missing number is refused.
+- `dots`: colours and line widths of single dots stay with their value when others are missing.
+- `to_plotly` warns when it leaves out tables or round axes, and refuses *hover* and *keys* of the wrong length.
 - Tables of polars are accepted as values.
 
 ## [0.0.1] - 2026-12-30

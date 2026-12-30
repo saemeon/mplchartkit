@@ -2,22 +2,24 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 import matplotlib as mpl
 import numpy as np
+from matplotlib.dates import DateConverter, num2date
 from matplotlib.font_manager import FontProperties
 from matplotlib.markers import MarkerStyle
+from matplotlib.units import registry
 
+from mplchartkit import _calc
 from mplchartkit._marks import (
-    as_floats,
     as_numbers,
     band,
     box,
     dots,
-    get_density,
     heat_strip,
     raincloud,
     violin,
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
 
     from matplotlib.artist import Artist
     from matplotlib.axes import Axes
+    from matplotlib.axis import Axis
     from numpy.typing import ArrayLike, NDArray
 
 
@@ -110,17 +113,40 @@ def to_row(
         rows make the rows comparable. Values beyond them leave the small chart.
     height : float
         Height of the small chart, in units of the y axis.
+
+    Returns
+    -------
+    numpy.ndarray
+        Places on the y axis, in the shape of the *values*.
     """
     low, high = limits
     if not low < high:
         raise ValueError(f"the limits must ascend, not {limits}")
-    share = (as_floats(values) - low) / (high - low)
+    share = (_calc.as_floats(values) - low) / (high - low)
     return y + (share - 0.5) * height
 
 
 @dataclass
 class Row:
-    """One row of `Rows`: its data, in its own units, and its look."""
+    """One row of `Rows`: its data, in its own units, and its look.
+
+    Attributes
+    ----------
+    name : str
+        Name of the row.
+    layers : dict
+        Data of each layer by its name.
+    markers : dict
+        Value of each marker by its name.
+    color : color
+        Colour of the layers.
+    labels : dict
+        Text in the legend for a layer.
+    end_numbers : bool
+        Whether the ends of a layer have numbers.
+    center, span : float, optional
+        Scale of the row, see `Rows.add`.
+    """
 
     name: str
     layers: dict[str, Any] = field(default_factory=dict)
@@ -154,8 +180,9 @@ class Rows:
     align : {"left", "right"}
         Side on which the names are in line.
     number_format : str or callable, optional
-        Format of the numbers beside the values, or a function that turns one into text.
-        If None, four digits, or for a date the text of the x axis.
+        Format of the numbers beside the values, e.g. ``".1f"`` or ``"{:.0f} min"``, or
+        a function that turns one into text. If None, four digits. Dates have their day,
+        and the time if there is one, or the format that you gave to the x axis.
     marker_styles : dict, optional
         Style of each marker by its name, the same in all rows: a dict with *marker*,
         *color*, *size* in points squared, and *number*, the place of its value: "left",
@@ -212,7 +239,7 @@ class Rows:
         self.rows: list[Row] = []
         self.limits = (0.0, 1.0)
         self._drawn: list[Artist] = []
-        self._labelled: set[str] = set()
+        self._labelled: set[Any] = set()
         self._curves: dict[tuple[int, str], tuple[Any, Any, Any]] = {}
         self._peak: float | None = None
 
@@ -276,6 +303,8 @@ class Rows:
                 raise ValueError(
                     f"{layer} of {name!r} takes {count} numbers, not {len(layers[layer])}"
                 )
+            if not np.all(np.isfinite(layers[layer])):
+                raise ValueError(f"a number of the {layer} of {name!r} is missing")
         samples = {"heat_strip": heat_strip, "violin": violin, "dots": dots}
         samples |= {"swarm": swarm, "raincloud": raincloud}
         for layer, sample in samples.items():
@@ -326,11 +355,11 @@ class Rows:
         self._labelled = set()
         if not self.rows:
             return
-        before = {id(artist) for artist in self._get_artists()}
+        before = len(self._get_artists())
         try:
             self._draw()
         finally:
-            self._drawn = [a for a in self._get_artists() if id(a) not in before]
+            self._drawn = self._get_artists()[before:]
 
     def _check_axis(self) -> None:
         if self.ax.get_xscale() != "linear" or self.ax.xaxis_inverted():
@@ -446,8 +475,9 @@ class Rows:
 
     def _draw_marker(self, name: str, value: float, x: float, y: float) -> None:
         style = self._get_marker_style(name)
-        label = "_nolegend_" if name in self._labelled else name
-        self._labelled.add(name)
+        # a layer may have the same text, and is another entry
+        label = "_nolegend_" if ("marker", name) in self._labelled else name
+        self._labelled.add(("marker", name))
         # above every layer, the first marker on top
         order = 4 + len(self.marker_styles) - list(self.marker_styles).index(name)
         if (marker := style["marker"]) is not None and style["number"] != "only":
@@ -501,15 +531,23 @@ class Rows:
         """Return the density of a sample in its own units, worked out only once."""
         sample, key = row.layers[layer], (id(row), layer)
         if key not in self._curves or self._curves[key][0] is not sample:
-            self._curves[key] = (sample, *get_density(sample))
+            self._curves[key] = (sample, *_calc.get_density(sample))
         return self._curves[key][1:]
 
     def _format(self, value: float) -> str:
         style = self.number_format
         if style is None:
-            dates = self.ax.xaxis.get_converter() is not None
-            return self.ax.format_xdata(value) if dates else f"{value:.4g}"
-        return style.format(value) if isinstance(style, str) else style(value)
+            axis = self.ax.xaxis
+            if axis.get_converter() is None:
+                return f"{value:.4g}"
+            # the ticks of dates can show no more than the year
+            if axis.isDefault_majfmt and _has_dates(axis):
+                date = num2date(value, axis.get_units())
+                return (
+                    f"{date:%Y-%m-%d}" if value % 1 == 0 else f"{date:%Y-%m-%d %H:%M}"
+                )
+            return self.ax.format_xdata(value)
+        return _calc.get_writer(style)(value)
 
     def _get_digit(self) -> float:
         return (self.limits[1] - self.limits[0]) * self._get_digit_width()
@@ -537,18 +575,19 @@ class Rows:
         ends = self._get_ends(row) if row.end_numbers else None
         if ends is None:
             return []
-        written = {
-            (self._format(value), self.marker_styles.get(name, {}).get("number"))
-            for name, value in row.markers.items()
-        }
-        return [
-            (value, side)
-            for value, side, place in zip(
-                ends[1], (-1, 1), ("left", "right"), strict=True
+        low, high = ends[1]
+        near = 0.01 * (high - low)  # two numbers there would lie on each other
+
+        def is_written(end: float, place: str) -> bool:
+            return any(
+                abs(value - end) <= near
+                and self._format(value) == self._format(end)
+                and self.marker_styles.get(name, {}).get("number") in (place, "only")
+                for name, value in row.markers.items()
             )
-            if not written
-            & {(self._format(value), place), (self._format(value), "only")}
-        ]
+
+        found = [(low, -1, "left"), (high, 1, "right")]
+        return [(end, side) for end, side, place in found if not is_written(end, place)]
 
     def _get_limits(self) -> tuple[float, float]:
         places = [np.ravel(self.get_scale(row)(_get_values(row))) for row in self.rows]
@@ -579,20 +618,28 @@ class Rows:
         return found
 
     def _get_artists(self) -> list[Artist]:
-        ax = self.ax
-        return [*ax.lines, *ax.collections, *ax.patches, *ax.texts]
+        """Return what is drawn on the axes, in the order in which it was added."""
+        children = self.ax.get_children()  # the spines come after it
+        return children[: children.index(next(iter(self.ax.spines.values())))]
 
     @contextmanager
     def _named(self, name: str) -> Generator[None]:
         """Give what is drawn meanwhile a group id, for programs that read the figure."""
-        before = {id(artist) for artist in self._get_artists()}
+        before = len(self._get_artists())
         yield
-        for artist in self._get_artists():
-            if id(artist) not in before and artist.get_gid() is None:
+        for artist in self._get_artists()[before:]:
+            if artist.get_gid() is None:
                 artist.set_gid(name)
 
 
 _NUMBER_PLACES = (None, "left", "right", "inside", "only")
+
+
+def _has_dates(axis: Axis) -> bool:
+    """Return whether the units of an axis are dates."""
+    converter: Any = axis.get_converter()
+    kinds = [registry.get(kind) for kind in (np.datetime64, dt.date, dt.datetime)]
+    return isinstance(converter, (DateConverter, *map(type, kinds)))
 
 
 def _get_values(row: Row) -> NDArray[np.float64]:

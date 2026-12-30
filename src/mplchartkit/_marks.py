@@ -1,7 +1,7 @@
 """Marks in a row: each function draws one thing at a height of the axes.
 
-They draw only with ``fill_between``, ``plot``, ``vlines`` and dots, so that other programs can read
-the artists of a figure, e.g. to turn it into an interactive chart.
+They draw only with ``fill_between``, ``plot``, ``vlines`` and dots, so that other programs
+can read the artists of a figure, e.g. to turn it into an interactive chart.
 """
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 import numpy as np
 from matplotlib.colors import to_rgb
 from matplotlib.markers import MarkerStyle
-from matplotlib.mlab import GaussianKDE
 
+from mplchartkit import _calc
 from mplchartkit._swarm import Swarm
 
 if TYPE_CHECKING:
@@ -64,6 +64,11 @@ def band(
         Thickness of the bar, in units of the y axis.
     **kwargs
         `~matplotlib.collections.PolyCollection` properties, e.g. *color* and *label*.
+
+    Returns
+    -------
+    matplotlib.collections.PolyCollection
+        The bar.
     """
     return _fill(ax, [low, high], y - height / 2, y + height / 2, **kwargs)
 
@@ -97,11 +102,18 @@ def box(
         Colour of the line at the median.
     **kwargs
         `~matplotlib.collections.PolyCollection` properties of the box, e.g. *label*.
+
+    Returns
+    -------
+    BoxParts
+        The box, the line at the median and the whiskers.
     """
     ends = as_numbers(ax, numbers)
     if len(ends) not in (3, 5):
         raise ValueError(f"a box takes 3 or 5 numbers, not {len(ends)}")
-    if not np.all(np.diff(ends) >= 0):  # also false for a missing number
+    if np.isnan(ends).any():
+        raise ValueError(f"a number of the box is missing: {ends.tolist()}")
+    if np.any(np.diff(ends) < 0):
         raise ValueError(f"the numbers of a box must ascend, not {ends.tolist()}")
     lower, median, upper = ends if len(ends) == 3 else ends[1:4]
     body = band(ax, y, lower, upper, height=height, color=color, **kwargs)
@@ -169,6 +181,11 @@ def violin(
         Colour of the lines at the *quantiles*.
     **kwargs
         `~matplotlib.collections.PolyCollection` properties, e.g. *color* and *label*.
+
+    Returns
+    -------
+    ViolinParts
+        The violin and the lines at the quantiles.
     """
     if (sample is None) == (curve is None):
         raise TypeError("a violin takes either a sample or a curve")
@@ -177,17 +194,21 @@ def violin(
     at: Any = []
     if curve is None:
         values = _clean(ax, sample)
-        x, density = get_density(values, bw_adjust)
+        x, density = _calc.get_density(values, bw_adjust)
         at = np.quantile(values, quantiles) if len(quantiles) else at
     else:
-        x, density = as_numbers(ax, curve[0]), as_floats(curve[1])
+        x, density = as_numbers(ax, curve[0]), _calc.as_floats(curve[1])
+        if density.shape != x.shape:
+            raise ValueError(
+                f"{len(x)} values of a curve need as many densities, not {density.size}"
+            )
         if np.any(np.diff(x) < 0):
             raise ValueError("the values of a curve must ascend")
         seen = np.isfinite(density)
         x, density = x[seen], density[seen]
         if not len(x):  # nothing to draw
             x, density = np.zeros(1), np.zeros(1)
-    top = np.max(density, initial=0) if peak is None else peak
+    top = np.max(density, initial=0) if peak is None else _calc.check_peak(peak)
     # a density of zero everywhere is a flat line
     thickness = density / top * height if top > 0 else density
     ends = [
@@ -239,8 +260,8 @@ def heat_strip(
     sample : array-like, optional
         Values; missing ones are left out.
     bins : int, str or array-like
-        Number of bins of the *sample*, a rule such as "auto", or their edges, as in
-        `numpy.histogram`.
+        Number of bins of the *sample*, a rule such as "auto", or their ascending edges,
+        as in `numpy.histogram`. A wide bin is not darker for its width.
     histogram : tuple of array-like, optional
         Counts and the edges of their bins, as `numpy.histogram` returns them, instead
         of a *sample*. Bins of unequal width need densities instead of counts.
@@ -250,23 +271,32 @@ def heat_strip(
         Colour of the strip. If None, the next one of the colour cycle.
     alpha : float or tuple of float
         Opacity near a count of zero, and at the highest count; one number is the
-        latter. A bin without values is
-        not drawn.
+        latter. A bin without values is not drawn.
     label : str, optional
         Text in the legend, beside the darkest bin.
     **kwargs
         `~matplotlib.collections.PolyCollection` properties of each bin, e.g. *zorder*.
+
+    Returns
+    -------
+    list of matplotlib.collections.PolyCollection
+        The bins that have values, from the lowest.
     """
     if (sample is None) == (histogram is None):
         raise TypeError("a heat strip takes either a sample or a histogram")
     if histogram is None:
         edges: Any = bins if np.ndim(bins) == 0 else as_numbers(ax, bins)
         histogram = np.histogram(_clean(ax, sample), edges)
-    counts, edges = as_floats(histogram[0]), as_numbers(ax, histogram[1])
+    counts, edges = _calc.as_floats(histogram[0]), as_numbers(ax, histogram[1])
     if len(edges) != len(counts) + 1:
         raise ValueError(
             f"{len(counts)} counts need {len(counts) + 1} edges, not {len(edges)}"
         )
+    if np.any(np.diff(edges) <= 0):
+        raise ValueError("the edges of a heat strip must ascend")
+    if sample is not None and np.ndim(bins):
+        # wide bins get more values, so the strip shows how dense these are
+        counts = counts / np.diff(edges)
     top = np.max(counts, initial=0)
     pale, dark = alpha if isinstance(alpha, tuple | list) else (min(0.1, alpha), alpha)
     drawn: list[PolyCollection] = []
@@ -307,8 +337,8 @@ def dots(
     spread : {"swarm", "jitter"} or array-like, optional
         How the dots leave the middle of the row: side by side where they would overlap,
         which shows how many there are; at random, for too many dots for that; or by
-        finished distances in units of the y axis, one per value. If
-        None, they stay on one line.
+        finished distances in units of the y axis, one per value. If None, they stay on
+        one line.
     side : {"both", "low", "high"}
         Whether a swarm or the jitter lies around *y*, or stands on it or hangs from it.
     height : float
@@ -322,6 +352,11 @@ def dots(
     **kwargs
         Properties of `~matplotlib.axes.Axes.scatter`, e.g. *color*, *marker* and
         *label*. A swarm takes one *s*, and *color* instead of *c*.
+
+    Returns
+    -------
+    matplotlib.collections.PathCollection
+        The dots; a `Swarm` for this spread.
     """
     x = as_numbers(ax, sample)
     keep = np.isfinite(x)
@@ -361,11 +396,13 @@ def dots(
 
 def _keep(name: str, value: Any, keep: NDArray[np.bool_]) -> Any:
     """Return a property without its entries for missing values."""
-    if name not in ("c", "color", "s") or isinstance(value, str):
+    colors = {"color", "facecolor", "facecolors", "fc", "edgecolor", "edgecolors", "ec"}
+    others = {"c", "s", "linewidth", "linewidths", "lw", "alpha"}
+    if name not in colors | others or isinstance(value, str):
         return value
     # three numbers can be one colour
     if (
-        name == "color"
+        name in colors
         and np.ndim(value) == 1
         and not isinstance(next(iter(value)), str)
     ):
@@ -417,6 +454,11 @@ def raincloud(
         Colour of all parts. If None, the next one of the colour cycle.
     label : str, optional
         Text in the legend, beside the violin.
+
+    Returns
+    -------
+    RaincloudParts
+        The half violin, the box and the dots.
     """
     x = _clean(ax, sample)
     look: dict[str, Any] = {"color": color, "alpha": 0.5}
@@ -459,17 +501,6 @@ def color_of(area: Any) -> Any:
     return to_rgb(face[0] if len(face) else area.get_edgecolor()[0])
 
 
-def get_density(
-    sample: NDArray[np.float64], bw_adjust: float = 1
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return places and the density of a sample at them."""
-    if len(np.unique(sample)) < 2:
-        raise ValueError("a density needs at least two different values")
-    x = np.linspace(np.min(sample), np.max(sample), 200)
-    width = GaussianKDE(sample).factor * bw_adjust
-    return x, GaussianKDE(sample, width).evaluate(x)
-
-
 def as_numbers(ax: Axes, values: Any) -> NDArray[np.float64]:
     """Return values, e.g. dates, as numbers of the x axis, NaN for missing ones."""
     hidden = np.ma.getmaskarray(values) if np.ma.isMaskedArray(values) else None
@@ -477,16 +508,6 @@ def as_numbers(ax: Axes, values: Any) -> NDArray[np.float64]:
     ax.xaxis.update_units(values)
     numbers = np.asarray(ax.xaxis.convert_units(values), dtype=float).ravel()
     return numbers if hidden is None else np.where(hidden.ravel(), np.nan, numbers)
-
-
-def as_floats(values: Any) -> NDArray[np.float64]:
-    """Return values as an array, NaN for masked ones."""
-    if np.ma.isMaskedArray(values):
-        return values.astype(float).filled(np.nan)
-    # pandas has its own missing values; the to_numpy of others, like polars, has no dtype
-    if hasattr(values, "to_numpy") and not hasattr(values, "to_pandas"):
-        return values.to_numpy(dtype=float, na_value=np.nan)
-    return np.asarray(values, dtype=float)
 
 
 def _clean(ax: Axes, sample: Any) -> NDArray[np.float64]:

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+import matplotlib as mpl
 import numpy as np
 
-from mplchartkit._marks import as_floats, as_numbers, without_edge
-from mplchartkit._over_time import _are_names, _gaps, _table
+from mplchartkit import _calc
+from mplchartkit._marks import as_numbers, without_edge
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -45,7 +46,7 @@ def contributions(
     labels: Sequence[str] | None = None,
     colors: Sequence[Any] | None = None,
     total: bool | ArrayLike = True,
-    total_color: Any = "black",
+    total_color: Any = None,
     width: ArrayLike | None = None,
     orientation: Literal["vertical", "horizontal"] = "vertical",
     **kwargs: Any,
@@ -71,8 +72,8 @@ def contributions(
         If True, the sum of the parts as a line with dots, or as dots alone at names and
         in rows. Totals of your own can differ from the sum, e.g. by a rest that no part
         explains.
-    total_color : color
-        Colour of the total.
+    total_color : color, optional
+        Colour of the total. If None, that of texts in the style.
     width : float or array-like, optional
         Width of the bars in units of their axis, i.e. days for dates. If None, 0.8 of
         the distance to the next *x*.
@@ -80,19 +81,24 @@ def contributions(
         Direction of the bars.
     **kwargs
         `~matplotlib.patches.Rectangle` properties of the bars, e.g. *alpha*.
+
+    Returns
+    -------
+    ContributionsParts
+        The bars of each part and the total.
     """
-    flat = _is_horizontal(orientation)
+    flat = _calc.is_horizontal(orientation)
     at = _get_places(ax, x, flat)
-    values, sums = _get_contributions(
+    values, sums = _calc.get_contributions(
         values, total, len(at), labels=labels, colors=colors
     )
     count = values.shape[1]
 
     known = np.nan_to_num(values)
-    centred = flat or _are_names(x)
+    centred = flat or _calc.are_names(x)
     wide: Any = width
     if width is None:  # around their middle, bars of uneven widths would overlap
-        wide = 0.8 * (_get_distance(at) if centred else _gaps(at))
+        wide = 0.8 * (_calc.get_distance(at) if centred else _calc.get_gaps(at))
     wide = np.asarray(wide, dtype=float)
     starts = at - wide / 2 if centred else at
     kwargs = without_edge(kwargs)
@@ -115,7 +121,8 @@ def contributions(
     line = None
     if sums is not None:
         middle = starts + wide / 2
-        style: dict[str, Any] = {"color": total_color, "linewidth": 1.5}
+        ink = mpl.rcParams["text.color"] if total_color is None else total_color
+        style: dict[str, Any] = {"color": ink, "linewidth": 1.5}
         style["zorder"] = kwargs.get("zorder", 2) + 1
         style |= {"marker": "o", "markersize": 4, "label": "Total"}
         if centred:
@@ -160,20 +167,27 @@ def waterfall(
     line_color : color
         Colour of the lines from the end of a bar to the next one.
     number_format : str or callable, optional
-        Format of the numbers at the ends of the bars, e.g. ``"{:+.1f}"``, or a function
-        that turns a change or a total into text. If None, there are no numbers.
+        Format of the numbers at the ends of the bars, e.g. ``"+.1f"`` or
+        ``"{:+.1f} km"``, or a function that turns a change or a total into text. If
+        None, there are no numbers.
     width : float
         Width of the bars, as a part of the smallest distance between two.
     orientation : {"vertical", "horizontal"}
         Direction of the bars.
     **kwargs
         `~matplotlib.patches.Rectangle` properties of the bars, e.g. *alpha*.
-    """
-    flat = _is_horizontal(orientation)
-    at = _get_places(ax, x, flat)
-    starts, ends, is_total = _get_steps(values, totals, len(at))
 
-    wide = width * _get_distance(at)
+    Returns
+    -------
+    WaterfallParts
+        The bars, the lines between them and the numbers.
+    """
+    flat = _calc.is_horizontal(orientation)
+    at = _get_places(ax, x, flat)
+    _calc.check_kinds(colors)
+    starts, ends, is_total = _calc.get_steps(values, totals, len(at))
+
+    wide = width * _calc.get_distance(at)
     changes = ends - starts
     kinds = (~is_total & (changes >= 0), ~is_total & (changes < 0), is_total)
     kwargs = without_edge(kwargs)
@@ -186,11 +200,7 @@ def waterfall(
         )
         bars.append(drawn)
         if number_format is not None:
-            write = (
-                number_format.format
-                if isinstance(number_format, str)
-                else number_format
-            )
+            write = _calc.get_writer(number_format)
             names = [write(float(change)) for change in changes[kind]]
             written = ax.bar_label(drawn, names, padding=2, fontsize="small")
             texts |= dict(zip(np.flatnonzero(kind), written, strict=True))
@@ -206,82 +216,6 @@ def waterfall(
     return WaterfallParts(*bars, between, numbers)
 
 
-def _get_contributions(
-    values: Any, total: Any, count: int, **looks: Any
-) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
-    """Return the table of contributions and the totals, None if none are wanted."""
-    values = as_floats(values)
-    if values.ndim != 2:
-        raise ValueError(
-            "contributions need a table: one row per x, one column per part"
-        )
-    parts = values.shape[1]
-    values = _table(values, count, parts, "parts")
-    if not values.size:
-        raise ValueError("there are no contributions to draw")
-    for name, given in looks.items():
-        if given is not None and len(given) != parts:
-            raise ValueError(f"{parts} parts need as many {name}, not {len(given)}")
-    if total is None or np.ndim(total) == 0:
-        nothing = np.isnan(values).all(axis=1)
-        sums = np.where(nothing, np.nan, np.nansum(values, axis=1))
-        return values, sums if total else None
-    sums = as_floats(total).ravel()
-    if len(sums) != count:
-        raise ValueError(f"{count} x need as many totals, not {len(sums)}")
-    return values, sums
-
-
-def _get_steps(
-    values: Any, totals: Sequence[int], count: int
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]:
-    """Return the start and the end of each bar of a waterfall, and which are totals."""
-    given = np.asarray(values).dtype
-    values = as_floats(values).ravel()
-    # sums of rounded numbers differ by a few of the smallest steps of their type
-    step = np.finfo(given).eps if given.kind == "f" else 0
-    tolerance = max(1e-9, 8 * step) * np.nansum(np.abs(values))
-    if len(values) != count or not count:
-        raise ValueError(f"{count} bars need as many values, not {len(values)}")
-    if any(not -count <= i < count for i in totals):
-        raise ValueError(f"totals must be positions of the {count} bars")
-    is_total = np.zeros(count, dtype=bool)
-    is_total[list(totals)] = True
-    return *_add_up(values, is_total, tolerance), is_total
-
-
-def _add_up(
-    values: NDArray[np.float64], is_total: NDArray[np.bool_], tolerance: float
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the start and the end of each bar of a waterfall."""
-    starts, ends, level = np.zeros(len(values)), np.zeros(len(values)), 0.0
-    for i, value in enumerate(values.tolist()):
-        if not is_total[i]:
-            if not np.isfinite(value):
-                raise ValueError(f"the change at position {i} is missing")
-            starts[i], level = level, level + value
-            level = 0.0 if abs(level) <= tolerance else level  # a rest of rounding
-        elif i == 0:
-            if not np.isfinite(value):
-                raise ValueError("a total at the start needs a number")
-            level = value
-        elif not np.isnan(value) and abs(value - level) > tolerance:
-            raise ValueError(
-                f"the total at position {i} is {value:.10g}, but the changes lead to "
-                f"{level:.10g}; add a change for the rest, or give NaN for the sum"
-            )
-        ends[i] = level
-    return starts, ends
-
-
-def _is_horizontal(orientation: str) -> bool:
-    if orientation not in ("vertical", "horizontal"):
-        raise ValueError(
-            f"orientation must be 'vertical' or 'horizontal', not {orientation!r}"
-        )
-    return orientation == "horizontal"
-
-
 def _get_places(ax: Axes, x: Any, flat: bool) -> NDArray[np.float64]:
     """Return the places of bars as numbers of the axis on which they stand."""
     if flat:
@@ -289,20 +223,8 @@ def _get_places(ax: Axes, x: Any, flat: bool) -> NDArray[np.float64]:
         at = np.asarray(ax.yaxis.convert_units(x), dtype=float).ravel()
     else:
         at = as_numbers(ax, x)
-    if not np.all(np.isfinite(at)):
-        raise ValueError(
-            f"the place of bar {np.flatnonzero(~np.isfinite(at))[0]} is missing"
-        )
-    if len(np.unique(at)) < len(at):
-        twice = next(i for i in range(len(at)) if at[i] in at[:i])
-        name = np.asarray(x).ravel()[twice]
-        raise ValueError(f"{name!s} is there twice, and its bars would overlap")
+    _calc.check_places(at, x)
     return at
-
-
-def _get_distance(at: NDArray[np.float64]) -> float:
-    """Return the smallest distance between two places."""
-    return float(np.min(np.diff(np.sort(at)))) if len(at) > 1 else 1.0
 
 
 def _make_room(

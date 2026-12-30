@@ -12,25 +12,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from matplotlib.colors import to_rgba
+from matplotlib.dates import date2num
 
-from mplchartkit._marks import as_floats
-from mplchartkit._over_time import (
-    _are_names,
-    _bin_colors,
-    _bin_names,
-    _bins,
-    _get_classes,
-    _get_ends,
-    _get_highest,
-    _get_hills,
-    _get_opacity,
-    _get_part_below,
-    _get_peak,
-    _get_quantiles,
-    _row_colors,
-    _table,
-)
-from mplchartkit._parts import _get_contributions, _get_steps, _is_horizontal
+from mplchartkit import _calc
 
 try:
     import plotly.graph_objects as go
@@ -70,7 +54,8 @@ def boxes(
         Middle of each box: times, or numbers or names.
     numbers : array-like
         One row per *x* with the lower quartile, the median and the upper quartile; or
-        five numbers, with the ends of the whiskers around them.
+        five numbers, with the ends of the whiskers around them. Where one is missing,
+        there is no box.
     width : float, optional
         Width of the boxes in units of the x axis, i.e. days for dates. If None, chosen
         by plotly.
@@ -89,8 +74,8 @@ def boxes(
     -------
     plotly.graph_objects.Figure
     """
-    at = _get_x(x)
-    ends = _get_ends(numbers, len(at))
+    at, number_format = _get_x(x), _get_spec(number_format)
+    ends = _calc.get_ends(numbers, len(at))
     lower, median, upper = ends.T if ends.shape[1] == 3 else ends.T[1:4]
     color = "C0" if color is None else color
     look = {
@@ -111,7 +96,10 @@ def boxes(
     words = ["Lower quartile", "Median", "Upper quartile"]
     words = ["Lower end", *words, "Upper end"] if ends.shape[1] == 5 else words
     if box.mean is not None:
-        words, ends = [*words, "Mean"], np.column_stack([ends, as_floats(box.mean)])
+        words, ends = (
+            [*words, "Mean"],
+            np.column_stack([ends, _calc.as_floats(box.mean)]),
+        )
     form = f":{number_format}" if number_format else ""
     lines = [f"{word}: %{{customdata[{i}]{form}}}" for i, word in enumerate(words)]
     look = {
@@ -172,10 +160,10 @@ def fan(
     -------
     plotly.graph_objects.Figure
     """
-    at = _get_x(x)
-    levels, values = _get_quantiles(levels, values, len(at))
+    at, number_format = _get_x(x), _get_spec(number_format)
+    levels, values = _calc.get_quantiles(levels, values, len(at))
     pairs = len(levels) // 2
-    alpha = _get_opacity(pairs) if alpha is None else alpha
+    alpha = _calc.get_opacity(pairs, _calc.DARKEST) if alpha is None else alpha
     color = "C0" if color is None else color
     full, pale = _to_css(fig, color), _to_css(fig, color, alpha)
 
@@ -232,13 +220,14 @@ def shares(
         Edges of the bins, one more than there are bins, or a pair for each bin. The
         outer ones may be infinite.
     values : array-like
-        Shares, with one row per *x* and one column per bin.
+        Shares, with one row per *x* and one column per bin. Where one is missing, the
+        whole *x* stays empty; an empty bin has the share 0.
     pivot : float, optional
         Value at which the stack splits: the bins below it go down from zero, the
         others up. If None, all go up.
     pivot_side : {"high", "low", "both"}
         Where the bin with the *pivot* inside goes: above zero, below, or half and half.
-        None of them is neutral: the first two count the bin to one side.
+        Say it in the chart, since each choice moves the zero line.
     kind : {"area", "bar"}
         Whether the values are joined by lines or drawn as bars.
     width : float, optional
@@ -263,16 +252,14 @@ def shares(
     -------
     plotly.graph_objects.Figure
     """
-    at = _get_x(x)
-    low, high = _bins(edges)
-    values = _table(values, len(at), len(low), "bins")
-    if not len(at):
-        raise ValueError("there are no shares to draw")
+    at, number_format = _get_x(x), _get_spec(number_format)
+    low, high = _calc.get_bins(edges)
+    values = _calc.get_shares(values, len(at), len(low))
     if kind not in ("area", "bar"):
         raise ValueError(f"kind must be 'area' or 'bar', not {kind!r}")
-    down = _get_part_below(low, high, pivot, pivot_side)
-    palette = _bin_colors(low, high, colors, 0 if pivot is None else pivot)
-    names = _bin_names(low, high, labels)
+    down = _calc.get_part_below(low, high, pivot, pivot_side)
+    palette = _calc.get_bin_colors(low, high, colors, 0 if pivot is None else pivot)
+    names = _calc.get_bin_names(low, high, labels)
     keys = _get_keys(keys, names)
     count = len(low)
     # each bin lies on the one before it, so both stacks start at the pivot
@@ -367,20 +354,21 @@ def heatmap(
     -------
     plotly.graph_objects.Figure
     """
-    at, bounds = _get_x(x), np.asarray(edges, dtype=float)
+    at, number_format = _get_x(x), _get_spec(number_format)
+    bounds = np.asarray(edges, dtype=float)
     if bounds.ndim != 1 or not np.all(np.isfinite(bounds)):
         raise ValueError("a heatmap needs finite edges, one more than there are bins")
     if np.any(np.diff(bounds) <= 0) or (
-        not _are_names(at) and np.any(at[1:] <= at[:-1])
+        not _calc.are_names(at) and np.any(at[1:] <= at[:-1])
     ):
         raise ValueError("the x and the edges of a heatmap must ascend")
-    values = _table(values, len(at), len(bounds) - 1, "bins")
+    values = _calc.as_table(values, len(at), len(bounds) - 1, "bins")
     density = np.ma.masked_invalid(values / np.diff(bounds))
     density = np.ma.masked_less_equal(density, 0)
-    bottom, top = 0.0, _get_highest(density, vmax)
+    bottom, top = 0.0, _calc.get_highest(density, vmax)
     scale = kwargs.pop("colorscale", None)
     if levels is not None:
-        steps = _get_classes(levels, top)
+        steps = _calc.get_classes(levels, top)
         count = len(steps) - 1
         bottom, top = steps[0], steps[-1]
         parts = np.arange(1, count + 1) / count
@@ -393,7 +381,7 @@ def heatmap(
         scale = [[stop, shades[i // 2]] for i, stop in enumerate(stops.tolist())]
     elif scale is None:
         scale = [[part, _to_css(fig, color or "C0", part)] for part in (0, 1)]
-    names = _bin_names(bounds[:-1], bounds[1:], labels)
+    names = _calc.get_bin_names(bounds[:-1], bounds[1:], labels)
     look: dict[str, Any] = {
         "colorscale": scale,
         "zmin": bottom,
@@ -472,17 +460,17 @@ def ridge(
     -------
     plotly.graph_objects.Figure
     """
-    along = _get_x(x)
-    given, feet = _get_hills(densities, len(along), labels, groups, y)
+    along, number_format = _get_x(x), _get_spec(number_format)
+    given, feet = _calc.get_hills(densities, len(along), labels, groups, y)
     grouped = np.ndim(densities) == 3
     rows, count = given.shape[:2]
-    top = _get_peak(given, peak)
+    top = _calc.get_peak(given, peak)
     if grouped:
         cycle = [f"C{i}" for i in range(count)]
-        palette = _row_colors(cycle if colors is None else colors, count)
-        alpha = 0.55
+        palette = _calc.get_row_colors(cycle if colors is None else colors, count)
+        alpha = _calc.get_opacity(count, _calc.DARKEST_GROUPS)
     else:
-        palette = _row_colors(colors, rows)
+        palette = _calc.get_row_colors(colors, rows)
         alpha = 1.0
     names = [""] * rows if labels is None else [str(label) for label in labels]
     keys = _get_keys(keys, names if labels is not None else range(rows))
@@ -501,8 +489,7 @@ def ridge(
             if groups is not None:
                 entry = _get_entry(fig, str(groups[j]), full)
             known = np.isfinite(given[i, j])
-            highest = np.max(given[i, j][known], initial=0) if top is None else top
-            curve = feet[i] + given[i, j] * (height / highest if highest > 0 else 0)
+            curve = _calc.get_ridge(given[i, j], feet[i], height, top)
             look: dict[str, Any] = {"mode": "lines", **entry}
             foot = {"line": {"width": 0}, "hoverinfo": "skip", "showlegend": False}
             hill = {
@@ -584,18 +571,20 @@ def contributions(
     -------
     plotly.graph_objects.Figure
     """
-    flat = _is_horizontal(orientation)
-    at = _get_x(x)
-    values, sums = _get_contributions(
+    flat = _calc.is_horizontal(orientation)
+    at, number_format = _get_x(x), _get_spec(number_format)
+    values, sums = _calc.get_contributions(
         values, total, len(at), labels=labels, colors=colors
     )
+    _get_places(at)
     count = values.shape[1]
     keys = _get_keys(keys, range(count) if labels is None else labels)
     along, across = ("y", "x") if flat else ("x", "y")
-    names = [""] * count if labels is None else [str(label) for label in labels]
+    names = [f"Part {i + 1}" for i in range(count)] if labels is None else labels
     for i, name in enumerate(names):
         color = _to_css(fig, f"C{i}" if colors is None else colors[i])
-        entry = _get_entry(fig, name, color) if name else {"showlegend": False}
+        entry = _get_entry(fig, str(name), color)
+        entry["showlegend"] = entry["showlegend"] and labels is not None
         look: dict[str, Any] = {
             along: at,
             across: values[:, i],
@@ -613,7 +602,7 @@ def contributions(
         look = {
             along: at,
             across: sums,
-            "mode": "markers" if flat or _are_names(at) else "lines+markers",
+            "mode": "markers" if flat or _calc.are_names(at) else "lines+markers",
             "line": {"color": color, "width": 2},
             "marker": {"color": color, "size": 6},
             f"{across}hoverformat": number_format,
@@ -621,7 +610,7 @@ def contributions(
         }
         fig.add_trace(go.Scatter(**look), row=row, col=col)
     fig.update_layout(barmode="relative")
-    if flat and _are_names(at):
+    if flat and _calc.are_names(at):
         fig.update_yaxes(autorange="reversed", row=row, col=col)
     return _format_axis(fig, across, number_format, row, col)
 
@@ -679,13 +668,14 @@ def waterfall(
     -------
     plotly.graph_objects.Figure
     """
-    flat = _is_horizontal(orientation)
-    at = _get_x(x)
-    starts, ends, is_total = _get_steps(values, totals, len(at))
+    flat = _calc.is_horizontal(orientation)
+    at, number_format = _get_x(x), _get_spec(number_format)
+    _calc.check_kinds(colors)
+    starts, ends, is_total = _calc.get_steps(values, totals, len(at))
     changes = ends - starts
-    distance = 1.0
-    if not _are_names(at) and len(at) > 1:
-        distance = float(np.min(np.diff(np.sort(at.astype(float)))))
+    distance = _calc.get_distance(_get_places(at))
+    # as dates and not as numbers, which NumPy makes of nanoseconds
+    names = at.astype("datetime64[us]") if at.dtype.kind == "M" else at
     along, across = ("y", "x") if flat else ("x", "y")
     rise, fall, level = (_to_css(fig, color) for color in colors)
     look: dict[str, Any] = {
@@ -697,8 +687,8 @@ def waterfall(
         "decreasing": {"marker": {"color": fall}},
         "totals": {"marker": {"color": level}},
         "connector": {"line": {"color": _to_css(fig, line_color), "width": 1}},
-        "width": width * distance,
-        "customdata": _get_keys(keys, at.tolist()),
+        "width": width * distance * _get_unit(at),
+        "customdata": _get_keys(keys, names.tolist()),
         "text": changes,
         "textposition": "none" if number_format is None else "outside",
         "hovertemplate": _get_text(f"%{{{along}}}: ", "text", number_format),
@@ -709,7 +699,7 @@ def waterfall(
     if number_format is not None:
         look["texttemplate"] = f"%{{text:{number_format}}}"
     fig.add_trace(go.Waterfall(**{**look, **kwargs}), row=row, col=col)
-    if flat and _are_names(at):
+    if flat and _calc.are_names(at):
         fig.update_yaxes(autorange="reversed", row=row, col=col)
     return fig
 
@@ -717,15 +707,39 @@ def waterfall(
 def _get_x(x: Any) -> NDArray[Any]:
     """Return places as an array that plotly can read: times, numbers or names."""
     at = np.asarray(x).ravel()
-    if at.dtype.kind in "OU" and not _are_names(at):  # e.g. a list of dates
-        return at
-    return at if at.dtype.kind in "OUM" else as_floats(x).ravel()
+    return at if at.dtype.kind in "OUM" else _calc.as_floats(x).ravel()
+
+
+def _has_dates(at: NDArray[Any]) -> bool:
+    return at.dtype.kind == "M" or (len(at) > 0 and hasattr(at[0], "year"))
 
 
 def _get_unit(at: NDArray[Any]) -> float:
     """Return the length of one unit of a width: a day in milliseconds for dates."""
-    dated = at.dtype.kind == "M" or hasattr(at[0], "year")
-    return 86_400_000 if dated else 1
+    return 86_400_000 if _has_dates(at) else 1
+
+
+def _get_places(at: NDArray[Any]) -> NDArray[np.float64]:
+    """Return places as numbers, days for dates, after a check that they differ."""
+    if _calc.are_names(at):
+        places = np.unique(at, return_inverse=True)[1].astype(float)
+    else:
+        places = np.asarray(date2num(at) if _has_dates(at) else at, dtype=float)
+    _calc.check_places(places, at)
+    return places
+
+
+def _get_spec(number_format: str | None) -> str | None:
+    """Return a format as plotly writes it, also for one of Python like "{:.1f}"."""
+    if number_format is None or "{" not in number_format:
+        return number_format
+    inside = re.fullmatch(r"\{:([^{}]*)\}", number_format)
+    if inside is None:
+        raise ValueError(
+            f"plotly takes a format such as '.1f', without other text, "
+            f"not {number_format!r}"
+        )
+    return inside[1]
 
 
 def _get_keys(keys: Any, names: Any) -> list[Any]:

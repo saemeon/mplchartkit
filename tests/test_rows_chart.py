@@ -208,7 +208,7 @@ def test_a_first_row_that_cannot_be_drawn_leaves_nothing(ax):
 def test_dates_are_written_as_dates(ax):
     days = np.array(["2024-01-01", "2024-03-01"], "datetime64[D]")
     mck.Rows(ax).add("a", band=days, end_numbers=True)
-    assert all("e+" not in text and "2024" in text for text in texts(ax))
+    assert [text.get_text() for text in ax.texts] == ["2024-01-01", "2024-03-01"]
 
 
 def test_a_marker_at_the_end_replaces_the_number_there(ax):
@@ -244,11 +244,11 @@ def test_a_log_or_inverted_axis_is_refused(ax):
 
 
 def test_each_density_is_worked_out_once(ax, sample, monkeypatch):
-    from mplchartkit import _rows
+    from mplchartkit import _calc
 
     calls = []
-    count = _rows.get_density
-    monkeypatch.setattr(_rows, "get_density", lambda x: calls.append(1) or count(x))
+    count = _calc.get_density
+    monkeypatch.setattr(_calc, "get_density", lambda x: calls.append(1) or count(x))
     rows = mck.Rows(ax, center=0)
     for i in range(5):
         rows.add(str(i), violin=sample + i, center=i)

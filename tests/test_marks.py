@@ -9,7 +9,7 @@ from matplotlib.dates import date2num
 from matplotlib.lines import Line2D
 
 import mplchartkit as mck
-from mplchartkit import _marks
+from mplchartkit import _calc
 
 
 @pytest.fixture
@@ -334,5 +334,5 @@ def test_numbers_of_polars_are_read():
     polars = pytest.importorskip("polars")
     table = polars.DataFrame({"a": [1, None], "b": [2, 3]})
     expected = [[1, 2], [np.nan, 3]]
-    np.testing.assert_array_equal(_marks.as_floats(table), expected)
-    np.testing.assert_array_equal(_marks.as_floats(table["a"]), [1, np.nan])
+    np.testing.assert_array_equal(_calc.as_floats(table), expected)
+    np.testing.assert_array_equal(_calc.as_floats(table["a"]), [1, np.nan])

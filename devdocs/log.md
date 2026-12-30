@@ -114,3 +114,12 @@ Owner: "accepting tables would require a data model. i.e. how contributions are 
 
 ## [2026-12-30] finding | What plotly needs around these charts
 An area over a missing value closes the gap, so each stretch is a trace of its own. A box calls the ends of its whiskers minimum and maximum, so an invisible bar has the text under the mouse. In a shared label (`x unified`) a text of its own would repeat the date in each line, so *hovermode* must be set before the chart is drawn. Dash drops `customdata` of the cells of a heatmap; *x* and *y* arrive.
+
+## [2026-12-30] done | Repairs after a review by four models
+Owner: "start review agents for all models to review the package: cleanliness, quality, modularity, docstrings, separation of concerns, value added, overlap with other tools", then "Yes, fix them". Each fault was reproduced first and has a test in `tests/test_inputs.py`; 25 of the 28 fail on the code before. All 62 charts of the gallery are the same pixel for pixel. The shared calculations are now in `_calc.py`.
+
+## [2026-12-30] decision | A missing share empties its whole time
+The two versions differed: matplotlib dropped all bins from the missing one on, plotly only that one, so that its stack looked complete. A stack without one part misleads, so neither draws it. An empty bin is 0, not a missing value.
+
+## [2026-12-30] decision | Kept after the review
+Reviewers would drop `band` and `to_row` (thin), and move `to_plotly` to a package of its own. All stay: the examples use the first two, and no other package needs the third yet. Bars at dates start at the date in matplotlib, so that a monthly bar covers its month; in plotly they are centred, as usual there.
