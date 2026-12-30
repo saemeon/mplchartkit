@@ -96,3 +96,6 @@ Owner: "this here is also a bit a lab to test and explore new plot types, new wa
 
 ## [2026-12-30] decision | Hover texts and click keys in to_plotly, no second set of charts
 Owner: "can we also support the plotly one ? or can we support clicking and hovering ?", then "Yes, add them". *hover* and *keys* map an artist to one value per point, bar, shape or cell. A plotly version of each chart would be written and kept up twice. Tried in a Dash app: a click on a country gives `["France"]`, on a bar its key, on a cell of a heatmap *x*, *y* and the value (Dash drops the key of a cell). A straight mesh coloured by its values is now one heatmap instead of a shape per cell; others (own cell colours, black lines, `gouraud`) stay shapes.
+
+## [2026-12-30] decision | The first version is 0.0.1
+Owner: "lets start with v0.0.1". The repository on GitHub starts with one commit, from the branch `release`; push only that branch, as `release:main`. The older commits stay local.

@@ -1,7 +1,7 @@
 # Roadmap
 
 ## Open questions
-- When to publish 0.1.0? Everything is prepared.
+- When to publish 0.0.1? Everything is prepared.
 
 ## Ideas
 - Plotly: after each release of matplotlylib, raise it in `uv.lock` and `pyproject.toml`, take out of `_bridge.py` what it does by itself now, look at the plotly gallery and correct `docs/plotly_notes.json`. Reports for its authors are drafted in `devdocs/matplotlylib.md`.

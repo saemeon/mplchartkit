@@ -2,7 +2,7 @@
 
 The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.1.0] - 2026-12-30
+## [0.0.1] - 2026-12-30
 
 First version: charts in rows, over time, by parts and at places.
 
