@@ -197,6 +197,14 @@ def test_boxes_do_not_call_their_ends_minimum():
     assert target.base[1] + target.y[1] == 5
 
 
+def test_a_mean_stands_under_the_mouse():
+    numbers = [[0, 1, 2, 3, 4], [1, 2, 3, 4, 5]]
+    _, target = mcp.boxes(go.Figure(), ["a", "b"], numbers, mean=[2.5, 3.5]).data
+    assert "Mean: %{customdata[5]}" in target.hovertemplate
+    assert target.customdata[1].tolist() == [1, 2, 3, 4, 5, 3.5]
+    assert target.base[1] + target.y[1] == 5
+
+
 def test_widths_of_dates_are_days():
     for x in (DAYS, DAYS.tolist()):  # NumPy's and Python's dates
         fig = mcp.contributions(go.Figure(), x, SHARES, width=2)

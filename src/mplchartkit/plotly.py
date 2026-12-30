@@ -82,7 +82,8 @@ def boxes(
     row, col : int, optional
         Place in a figure made by ``plotly.subplots.make_subplots``.
     **kwargs
-        Properties of `plotly.graph_objects.Box`, e.g. *mean* or *name*.
+        Properties of `plotly.graph_objects.Box`, e.g. *mean*, with one
+        number per box, or *name*.
 
     Returns
     -------
@@ -109,6 +110,8 @@ def boxes(
     # be, so an invisible bar answers to the mouse
     words = ["Lower quartile", "Median", "Upper quartile"]
     words = ["Lower end", *words, "Upper end"] if ends.shape[1] == 5 else words
+    if box.mean is not None:
+        words, ends = [*words, "Mean"], np.column_stack([ends, as_floats(box.mean)])
     form = f":{number_format}" if number_format else ""
     lines = [f"{word}: %{{customdata[{i}]{form}}}" for i, word in enumerate(words)]
     look = {
@@ -117,7 +120,9 @@ def boxes(
         "hovertemplate": "<br>".join(["%{x}", *lines[::-1]]) + "<extra></extra>",
         "showlegend": False,
     }
-    target = go.Bar(x=at, y=ends[:, -1] - ends[:, 0], base=ends[:, 0], **look)
+    target = go.Bar(
+        x=at, y=box.upperfence - box.lowerfence, base=box.lowerfence, **look
+    )
     target.update(width=box.width, customdata=ends)
     fig.add_trace(target, row=row, col=col)
     return _format_axis(fig, "y", number_format, row, col)
