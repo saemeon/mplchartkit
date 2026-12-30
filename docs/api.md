@@ -51,6 +51,22 @@ Every name is importable from `mplchartkit`.
 .. autofunction:: axes_at
 ```
 
+## Drawn with plotly
+
+These are in `mplchartkit.plotly`; see [Charts for dashboards](dashboards.md).
+
+```{eval-rst}
+.. currentmodule:: mplchartkit.plotly
+.. autofunction:: fan
+.. autofunction:: shares
+.. autofunction:: heatmap
+.. autofunction:: ridge
+.. autofunction:: boxes
+.. autofunction:: contributions
+.. autofunction:: waterfall
+.. currentmodule:: mplchartkit
+```
+
 ## Export
 
 ```{eval-rst}

@@ -1,4 +1,4 @@
-"""Export the charts of the gallery to plotly, for the page "Plotly gallery".
+"""Make the live charts of the pages "Plotly gallery" and "Charts for dashboards".
 
 The build of the docs runs it. `plotly_notes.json` says what is wrong in an export; look at
 the page after an update of matplotlylib and correct it.
@@ -6,6 +6,7 @@ the page after an update of matplotlylib and correct it.
 
 import json
 import os
+import re
 import runpy
 import warnings
 from pathlib import Path
@@ -56,6 +57,17 @@ def make_gallery():
     return sections
 
 
+def make_dashboard_charts():
+    """Run the code on the page and return the charts it draws."""
+    page = (DOCS / "dashboards.md").read_text("utf-8")
+    names, charts = {}, []
+    for code in re.findall(r"```python\n(.*?)```", page, re.DOTALL):
+        exec(code, names)
+        if "fig = " in code:
+            charts.append(json.loads(names["fig"].to_json()))
+    return charts
+
+
 def write_gallery(app, exception):
     """Write the charts and plotly's own script beside the HTML pages."""
     if exception or app.builder.name != "html":
@@ -63,4 +75,6 @@ def write_gallery(app, exception):
     static = Path(app.outdir) / "_static"
     sections = json.dumps(make_gallery(), separators=(",", ":"))
     (static / "plotly_charts.js").write_text(f"const SECTIONS={sections};", "utf-8")
+    charts = json.dumps(make_dashboard_charts(), separators=(",", ":"))
+    (static / "dashboard_charts.js").write_text(f"const CHARTS={charts};", "utf-8")
     (static / "plotly.min.js").write_text(plotly.offline.get_plotlyjs(), "utf-8")

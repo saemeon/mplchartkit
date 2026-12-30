@@ -31,6 +31,7 @@ CHARTS = [
 MORE = """## Where next
 
 - The [gallery](auto_examples/index.rst) shows which chart answers which question, as code to copy.
+- [Charts for dashboards](dashboards.md) shows the main charts drawn with plotly.
 - The [plotly gallery](plotly.md) shows each chart as an interactive one, exported with matplotlylib.
 - The [API reference](api.md) lists every name.
 
@@ -38,6 +39,7 @@ MORE = """## Where next
 :hidden:
 
 Gallery <auto_examples/index>
+dashboards
 plotly
 api
 ```

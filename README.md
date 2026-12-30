@@ -110,7 +110,22 @@ The [API reference](https://saemeon.github.io/mplchartkit/api.html) explains eve
 
 ## Interactive charts
 
-One call turns a figure into an interactive one:
+There are two ways, both with `pip install "mplchartkit[plotly]"`.
+
+**Draw with plotly from the start.** This is the best way for a web page or a dashboard. `fan`, `shares`, `heatmap`, `ridge`, `boxes`, `contributions` and `waterfall` also exist for plotly:
+
+```python
+import mplchartkit.plotly as mcp
+import plotly.graph_objects as go
+
+fig = go.Figure()
+mcp.contributions(fig, months, values, labels=names)
+fig.show()
+```
+
+The texts under the mouse are ready, and a click in a Dash app gives back the name of the part. [Charts for dashboards](https://saemeon.github.io/mplchartkit/dashboards.html) shows all seven.
+
+**Turn a finished figure into an interactive one,** with one call:
 
 ```python
 mck.to_plotly(fig).write_html("chart.html")

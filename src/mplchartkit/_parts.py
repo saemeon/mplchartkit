@@ -83,26 +83,10 @@ def contributions(
     """
     flat = _is_horizontal(orientation)
     at = _get_places(ax, x, flat)
-    values = as_floats(values)
-    if values.ndim != 2:
-        raise ValueError(
-            "contributions need a table: one row per x, one column per part"
-        )
+    values, sums = _get_contributions(
+        values, total, len(at), labels=labels, colors=colors
+    )
     count = values.shape[1]
-    values = _table(values, len(at), count, "parts")
-    if not values.size:
-        raise ValueError("there are no contributions to draw")
-    for name, given in (("labels", labels), ("colors", colors)):
-        if given is not None and len(given) != count:
-            raise ValueError(f"{count} parts need as many {name}, not {len(given)}")
-
-    if total is None or np.ndim(total) == 0:
-        nothing = np.isnan(values).all(axis=1)
-        sums = np.where(nothing, np.nan, np.nansum(values, axis=1))
-    else:
-        sums = as_floats(total).ravel()
-    if len(sums) != len(at):
-        raise ValueError(f"{len(at)} x need as many totals, not {len(sums)}")
 
     known = np.nan_to_num(values)
     centred = flat or _are_names(x)
@@ -129,7 +113,7 @@ def contributions(
         )
 
     line = None
-    if total is not None and np.any(np.ndim(total) or total):
+    if sums is not None:
         middle = starts + wide / 2
         style: dict[str, Any] = {"color": total_color, "linewidth": 1.5}
         style["zorder"] = kwargs.get("zorder", 2) + 1
@@ -187,18 +171,7 @@ def waterfall(
     """
     flat = _is_horizontal(orientation)
     at = _get_places(ax, x, flat)
-    given = np.asarray(values).dtype
-    values = as_floats(values).ravel()
-    # sums of rounded numbers differ by a few of the smallest steps of their type
-    step = np.finfo(given).eps if given.kind == "f" else 0
-    tolerance = max(1e-9, 8 * step) * np.nansum(np.abs(values))
-    if len(values) != len(at) or not len(at):
-        raise ValueError(f"{len(at)} bars need as many values, not {len(values)}")
-    if any(not -len(at) <= i < len(at) for i in totals):
-        raise ValueError(f"totals must be positions of the {len(at)} bars")
-    is_total = np.zeros(len(at), dtype=bool)
-    is_total[list(totals)] = True
-    starts, ends = _add_up(values, is_total, tolerance)
+    starts, ends, is_total = _get_steps(values, totals, len(at))
 
     wide = width * _get_distance(at)
     changes = ends - starts
@@ -231,6 +204,50 @@ def waterfall(
         at[1:] - wide / 2 * np.sign(np.diff(at)), color=line_color, linewidth=0.8,
     )  # fmt: skip
     return WaterfallParts(*bars, between, numbers)
+
+
+def _get_contributions(
+    values: Any, total: Any, count: int, **looks: Any
+) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
+    """Return the table of contributions and the totals, None if none are wanted."""
+    values = as_floats(values)
+    if values.ndim != 2:
+        raise ValueError(
+            "contributions need a table: one row per x, one column per part"
+        )
+    parts = values.shape[1]
+    values = _table(values, count, parts, "parts")
+    if not values.size:
+        raise ValueError("there are no contributions to draw")
+    for name, given in looks.items():
+        if given is not None and len(given) != parts:
+            raise ValueError(f"{parts} parts need as many {name}, not {len(given)}")
+    if total is None or np.ndim(total) == 0:
+        nothing = np.isnan(values).all(axis=1)
+        sums = np.where(nothing, np.nan, np.nansum(values, axis=1))
+        return values, sums if total else None
+    sums = as_floats(total).ravel()
+    if len(sums) != count:
+        raise ValueError(f"{count} x need as many totals, not {len(sums)}")
+    return values, sums
+
+
+def _get_steps(
+    values: Any, totals: Sequence[int], count: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_]]:
+    """Return the start and the end of each bar of a waterfall, and which are totals."""
+    given = np.asarray(values).dtype
+    values = as_floats(values).ravel()
+    # sums of rounded numbers differ by a few of the smallest steps of their type
+    step = np.finfo(given).eps if given.kind == "f" else 0
+    tolerance = max(1e-9, 8 * step) * np.nansum(np.abs(values))
+    if len(values) != count or not count:
+        raise ValueError(f"{count} bars need as many values, not {len(values)}")
+    if any(not -count <= i < count for i in totals):
+        raise ValueError(f"totals must be positions of the {count} bars")
+    is_total = np.zeros(count, dtype=bool)
+    is_total[list(totals)] = True
+    return *_add_up(values, is_total, tolerance), is_total
 
 
 def _add_up(

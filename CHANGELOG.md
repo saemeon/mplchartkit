@@ -2,6 +2,14 @@
 
 The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- `mplchartkit.plotly` draws `fan`, `shares`, `heatmap`, `ridge`, `boxes`, `contributions` and `waterfall` with plotly, for web pages and dashboards. The names and main arguments are those of the matplotlib functions. Texts under the mouse, what a click gives back (*keys*) and one legend for several panels are built in.
+
+### Fixed
+- Tables of polars are accepted as values.
+
 ## [0.0.1] - 2026-12-30
 
 First version: charts in rows, over time, by parts and at places.

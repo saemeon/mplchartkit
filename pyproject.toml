@@ -23,14 +23,14 @@ dependencies = ["matplotlib>=3.10", "numpy>=2.1"]
 # below the next minor version, since `_edge_labels.py` imports a private module
 labels = ["mplfigurekit>=0.2,<0.3"]
 # below the next minor version, since `_bridge.py` builds on its classes
-plotly = ["matplotlylib>=0.2,<0.3"]
+plotly = ["matplotlylib>=0.2,<0.3", "plotly>=7"]
 
 [project.urls]
 Homepage = "https://saemeon.github.io/mplchartkit/"
 Repository = "https://github.com/saemeon/mplchartkit"
 
 [dependency-groups]
-test = ["pytest", "pytest-cov", "mplchartkit[labels,plotly]"]
+test = ["pytest", "pytest-cov", "polars", "mplchartkit[labels,plotly]"]
 doc = [
     "mplchartkit[labels,plotly]",
     "mpltablekit>=0.6",

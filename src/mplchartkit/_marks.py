@@ -483,7 +483,8 @@ def as_floats(values: Any) -> NDArray[np.float64]:
     """Return values as an array, NaN for masked ones."""
     if np.ma.isMaskedArray(values):
         return values.astype(float).filled(np.nan)
-    if hasattr(values, "to_numpy"):  # pandas has its own missing values
+    # pandas has its own missing values; the to_numpy of others, like polars, has no dtype
+    if hasattr(values, "to_numpy") and not hasattr(values, "to_pandas"):
         return values.to_numpy(dtype=float, na_value=np.nan)
     return np.asarray(values, dtype=float)
 

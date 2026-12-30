@@ -105,3 +105,12 @@ Published by the owner with a release on GitHub. A fresh install works on Python
 
 ## [2026-12-30] decision | The README is for users
 Owner: "make the readme more userfacing. what does it offer. keep the language simple". It opens with a picture of eight gallery charts and a table of questions. The center of `Rows` and subclasses for a house style are in the API reference only. `docs/make_index.py` also draws the first picture, `overview.png`.
+
+## [2026-12-30] decision | The main charts also in plotly
+Owner: "i was just wondering if the roundtrip through matplotlib is worth it or if we would better just offer all the functions also for plotly", "i dont care if the kit is complex. but i want to provide a tool and functions that make life easier for users", then "ok do it". This reverses "no second set of charts" of the same day. A project with a dashboard had to repair the export for its hover, legend, ticks and dates; drawing 60 months of contributions took 90 ms through matplotlib and 1 ms in plotly. `mplchartkit.plotly` has seven functions. The matplotlib versions and the plotly ones share their calculations, so that a number is computed once. `to_plotly` stays, for finished figures.
+
+## [2026-12-30] decision | The kit draws finished numbers, also in plotly
+Owner: "accepting tables would require a data model. i.e. how contributions are calculated. i think that more belongs to binstats". So no tables with column names, and no drilldown: a click gives back a key, and the app decides what to show.
+
+## [2026-12-30] finding | What plotly needs around these charts
+An area over a missing value closes the gap, so each stretch is a trace of its own. A box calls the ends of its whiskers minimum and maximum, so an invisible bar has the text under the mouse. In a shared label (`x unified`) a text of its own would repeat the date in each line, so *hovermode* must be set before the chart is drawn. Dash drops `customdata` of the cells of a heatmap; *x* and *y* arrive.

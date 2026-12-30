@@ -114,14 +114,8 @@ def boxes(
         `~matplotlib.collections.PolyCollection` properties of the boxes, e.g. *label*.
     """
     at = as_numbers(ax, x)
-    columns = np.shape(numbers)[-1]
-    if columns not in (3, 5):
-        raise ValueError(f"a box takes 3 or 5 numbers, not {columns}")
-    ends = _table(numbers, len(at), columns, "numbers")
-    if not len(at):
-        raise ValueError("there are no boxes to draw")
-    if np.any(np.diff(ends, axis=1) < 0):
-        raise ValueError("the numbers of a box must ascend")
+    ends = _get_ends(numbers, len(at))
+    columns = ends.shape[1]
     lower, median, upper = ends.T if columns == 3 else ends.T[1:4]
     wide: Any = 0.6 * np.min(_gaps(at)) if width is None else np.asarray(width)
     low, high = at - wide / 2, at + wide / 2
@@ -182,20 +176,9 @@ def fan(
         `~matplotlib.collections.PolyCollection` properties of the bands.
     """
     at = as_numbers(ax, x)
-    levels = np.asarray(levels, dtype=float).ravel()
-    values = _table(values, len(at), len(levels), "levels")
-    order = np.argsort(levels)
-    levels, values = levels[order], values[:, order]
-    if len(levels) < 2 or not np.allclose(levels + levels[::-1], 1):
-        raise ValueError(f"the levels must pair up around 0.5, not {levels.tolist()}")
-    if levels[0] < 0:
-        raise ValueError(f"the levels must lie from 0 to 1, not {levels.tolist()}")
-    if np.any(np.diff(levels) <= 0):
-        raise ValueError(f"the levels must differ, not {levels.tolist()}")
-
+    levels, values = _get_quantiles(levels, values, len(at))
     pairs = len(levels) // 2
-    if alpha is None:
-        alpha = 1 - (1 - _DARKEST) ** (1 / pairs)
+    alpha = _get_opacity(pairs) if alpha is None else alpha
     bands = []
     for i in range(pairs):
         look: dict[str, Any] = {
@@ -305,13 +288,11 @@ def shares(
         raise ValueError("there are no shares to draw")
     if kind not in ("area", "step", "bar"):
         raise ValueError(f"kind must be 'area', 'step' or 'bar', not {kind!r}")
-    if pivot is not None and not low[0] <= pivot <= high[-1]:
-        raise ValueError(f"the pivot {pivot} must lie within the edges")
+    down = _get_part_below(low, high, pivot, pivot_side)
     palette = _bin_colors(low, high, colors, 0 if pivot is None else pivot)
-    names = _bin_names(low, high) if labels is None else list(labels)
-    if len(names) != len(low):
-        raise ValueError(f"{len(low)} bins need as many labels, not {len(names)}")
-    floor, top = _stack(low, high, values, pivot, pivot_side)
+    names = _bin_names(low, high, labels)
+    top = np.cumsum(values, axis=1) - (values * down).sum(axis=1)[:, np.newaxis]
+    floor = top - values
     foot = 0.0
     if y is not None:
         foot = y if pivot is not None else y - height / 2
@@ -421,9 +402,7 @@ def heatmap(
     else:
         bounds, densities = _put_in_rows(len(at), bounds, values, y, height)
     density = np.ma.masked_less_equal(np.ma.masked_invalid(densities), 0)
-    if density.count() == 0:
-        raise ValueError("a heatmap needs at least one share above zero")
-    top = float(density.max()) if vmax is None else vmax
+    top = _get_highest(density, vmax)
 
     cmap = kwargs.pop("cmap", None)
     if cmap is None:
@@ -437,8 +416,7 @@ def heatmap(
         cmap = mpl.colormaps.get_cmap(cmap)
     norm: Normalize = Normalize(0, top)
     if levels is not None:
-        steps = np.linspace(0, top, int(levels) + 1) if np.ndim(levels) == 0 else levels  # ty: ignore
-        steps = np.asarray(steps, dtype=float)
+        steps = _get_classes(levels, top)
         top = steps[-1]
         count = len(steps) - 1
         cmap = ListedColormap(cmap(np.arange(1, count + 1) / count))
@@ -535,32 +513,10 @@ def ridge(
         `~matplotlib.collections.PolyCollection` properties of the hills, e.g. *alpha*.
     """
     along = as_numbers(ax, x)
-    given = as_floats(densities)
-    grouped = given.ndim == 3
-    given = given if grouped else np.atleast_2d(given)[:, np.newaxis]
-    if given.ndim != 3 or given.shape[2] != len(along):
-        raise ValueError(
-            f"densities must have a row per hill and {len(along)} columns, one per x, "
-            f"not the shape {np.shape(densities)}"
-        )
+    given, feet = _get_hills(densities, len(along), labels, groups, y)
+    grouped = np.ndim(densities) == 3
     rows, count = given.shape[:2]
-    feet = (np.arange(rows)[::-1] if y is None else np.asarray(y)).astype(float)
-    if len(feet) != rows:
-        raise ValueError(f"{rows} rows need as many places, not {len(feet)}")
-    if groups is not None and (not grouped or len(groups) != count):
-        raise ValueError(
-            f"{len(groups)} groups need densities of the shape (rows, {len(groups)}, x), "
-            f"not {np.shape(densities)}"
-        )
-    if labels is not None and len(labels) != rows:
-        raise ValueError(f"{rows} rows need as many labels, not {len(labels)}")
-    if peak is None:
-        known = np.nan_to_num(given)
-        tops = known.max(axis=2)
-        flattest = np.min(tops[tops > 0], initial=np.inf)
-        peak = float(np.nanquantile(given, 0.995)) if np.any(tops > 0) else 0.0
-        peak = max(peak, float(flattest)) if np.isfinite(flattest) else peak
-    top = None if peak == "each" else peak
+    top = _get_peak(given, peak)
 
     cycle = [f"C{i}" for i in range(count)]
     if grouped:
@@ -605,6 +561,118 @@ def ridge(
 _DARKEST_GROUPS = 0.6
 
 
+def _get_ends(numbers: Any, count: int) -> NDArray[np.float64]:
+    """Return the numbers of boxes: the quartiles, perhaps with whiskers around them."""
+    columns = np.shape(numbers)[-1]
+    if columns not in (3, 5):
+        raise ValueError(f"a box takes 3 or 5 numbers, not {columns}")
+    ends = _table(numbers, count, columns, "numbers")
+    if not count:
+        raise ValueError("there are no boxes to draw")
+    if np.any(np.diff(ends, axis=1) < 0):
+        raise ValueError("the numbers of a box must ascend")
+    return ends
+
+
+def _get_quantiles(
+    levels: Any, values: Any, count: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return the levels in ascending order and their values."""
+    levels = np.asarray(levels, dtype=float).ravel()
+    values = _table(values, count, len(levels), "levels")
+    order = np.argsort(levels)
+    levels, values = levels[order], values[:, order]
+    if len(levels) < 2 or not np.allclose(levels + levels[::-1], 1):
+        raise ValueError(f"the levels must pair up around 0.5, not {levels.tolist()}")
+    if levels[0] < 0:
+        raise ValueError(f"the levels must lie from 0 to 1, not {levels.tolist()}")
+    if np.any(np.diff(levels) <= 0):
+        raise ValueError(f"the levels must differ, not {levels.tolist()}")
+    return levels, values
+
+
+def _get_opacity(bands: int) -> float:
+    """Return the opacity of each band with which the middle is equally dark."""
+    return 1 - (1 - _DARKEST) ** (1 / bands)
+
+
+def _get_part_below(
+    low: NDArray[np.float64],
+    high: NDArray[np.float64],
+    pivot: float | None,
+    pivot_side: str,
+) -> NDArray[np.float64]:
+    """Return which part of each bin goes down from zero."""
+    if pivot_side not in ("high", "low", "both"):
+        raise ValueError(
+            f"pivot_side must be 'high', 'low' or 'both', not {pivot_side!r}"
+        )
+    if pivot is None:
+        return np.zeros(len(low))
+    if not low[0] <= pivot <= high[-1]:
+        raise ValueError(f"the pivot {pivot} must lie within the edges")
+    inside = (low < pivot) & (high > pivot)
+    part = {"high": 0.0, "low": 1.0, "both": 0.5}[pivot_side]
+    return np.where(inside, part, (low < pivot).astype(float))
+
+
+def _get_highest(density: np.ma.MaskedArray, vmax: float | None) -> float:
+    """Return the density with the full colour."""
+    if density.count() == 0:
+        raise ValueError("a heatmap needs at least one share above zero")
+    return float(density.max()) if vmax is None else vmax
+
+
+def _get_classes(levels: Any, top: float) -> NDArray[np.float64]:
+    """Return the edges of the classes of density."""
+    steps = np.linspace(0, top, int(levels) + 1) if np.ndim(levels) == 0 else levels
+    return np.asarray(steps, dtype=float)
+
+
+def _get_hills(
+    densities: Any,
+    along: int,
+    labels: Sequence[str] | None,
+    groups: Sequence[str] | None,
+    y: Any,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return the densities by row, group and x, and the foot of each row."""
+    given = as_floats(densities)
+    grouped = given.ndim == 3
+    given = given if grouped else np.atleast_2d(given)[:, np.newaxis]
+    if given.ndim != 3 or given.shape[2] != along:
+        raise ValueError(
+            f"densities must have a row per hill and {along} columns, one per x, "
+            f"not the shape {np.shape(densities)}"
+        )
+    rows, count = given.shape[:2]
+    feet = (np.arange(rows)[::-1] if y is None else np.asarray(y)).astype(float)
+    if len(feet) != rows:
+        raise ValueError(f"{rows} rows need as many places, not {len(feet)}")
+    if groups is not None and (not grouped or len(groups) != count):
+        raise ValueError(
+            f"{len(groups)} groups need densities of the shape (rows, {len(groups)}, x), "
+            f"not {np.shape(densities)}"
+        )
+    if labels is not None and len(labels) != rows:
+        raise ValueError(f"{rows} rows need as many labels, not {len(labels)}")
+    return given, feet
+
+
+def _get_peak(
+    given: NDArray[np.float64], peak: float | Literal["each"] | None
+) -> float | None:
+    """Return the density with the full height; None if each hill has its own."""
+    if peak == "each":
+        return None
+    if peak is not None:
+        return peak
+    tops = np.nan_to_num(given).max(axis=2)
+    if not np.any(tops > 0):
+        return 0.0
+    return max(float(np.nanquantile(given, 0.995)), float(np.min(tops[tops > 0])))
+
+
 def _table(values: Any, rows: int, columns: int, of: str) -> NDArray[np.float64]:
     table = as_floats(values)
     if table.shape != (rows, columns):
@@ -638,30 +706,15 @@ def _bins(edges: Any) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     return low, high
 
 
-def _stack(
+def _bin_names(
     low: NDArray[np.float64],
     high: NDArray[np.float64],
-    values: NDArray[np.float64],
-    pivot: float | None,
-    pivot_side: str,
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the lower and the upper side of each bin in the stack."""
-    if pivot_side not in ("high", "low", "both"):
-        raise ValueError(
-            f"pivot_side must be 'high', 'low' or 'both', not {pivot_side!r}"
-        )
-    if pivot is None:
-        below = np.zeros(len(values))
-    else:
-        inside = (low < pivot) & (high > pivot)
-        under = ~inside & (low < pivot)
-        part = {"high": 0, "low": 1, "both": 0.5}[pivot_side]
-        below = values[:, under].sum(axis=1) + part * values[:, inside].sum(axis=1)
-    top = np.cumsum(values, axis=1) - below[:, np.newaxis]
-    return top - values, top
-
-
-def _bin_names(low: NDArray[np.float64], high: NDArray[np.float64]) -> list[str]:
+    labels: Sequence[str] | None = None,
+) -> list[str]:
+    if labels is not None:
+        if len(labels) != len(low):
+            raise ValueError(f"{len(low)} bins need as many labels, not {len(labels)}")
+        return list(labels)
     names = []
     for a, b in zip(low, high, strict=True):
         if a == b:
