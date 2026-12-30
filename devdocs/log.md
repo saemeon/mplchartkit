@@ -99,3 +99,9 @@ Owner: "can we also support the plotly one ? or can we support clicking and hove
 
 ## [2026-12-30] decision | The first version is 0.0.1
 Owner: "lets start with v0.0.1". The repository on GitHub starts with one commit, from the branch `release`; push only that branch, as `release:main`. The older commits stay local.
+
+## [2026-12-30] done | 0.0.1 is on PyPI
+Published by the owner with a release on GitHub. A fresh install works on Python 3.11 and 3.13.
+
+## [2026-12-30] decision | The README is for users
+Owner: "make the readme more userfacing. what does it offer. keep the language simple". It opens with a picture of eight gallery charts and a table of questions. The center of `Rows` and subclasses for a house style are in the API reference only. `docs/make_index.py` also draws the first picture, `overview.png`.
